@@ -403,6 +403,33 @@ bash ../ulmk_boards/tc275_lite/scripts/hil-silicon-unit.sh \
 Oracle: RAM console log via JTAG (`g_ulmk_console_log`) for HIL scripts that cannot
 own the serial port; live console is `/dev/ttyUSB0` @ 115200 8N1 (ASCLIN0).
 
+## Release syscall benchmark
+
+From the sibling `ulmk` checkout, with DAS running and the kit VCOM free:
+
+```bash
+ULMK_HIL_SERIAL=/dev/ttyUSB1 python3 tools/hil/syscall_bench.py \
+  ../build/tc275-baseline --capture
+```
+
+Select the actual kit port, preferably by `/dev/serial/by-id/`. This **flashes
+four images** (UP and SMP, each with router instrumentation on and off).
+Use a new directory for each run. The runner uses GNU `size` for ELF section
+sizes. Keep `benchmark.json`, `benchmark.md`, ELFs and build/UART logs together.
+To regenerate a candidate report offline:
+
+```bash
+python3 tools/hil/syscall_bench.py ../build/tc275-candidate \
+  --baseline ../build/tc275-baseline/benchmark.json
+```
+
+`syscall_bench` is separate from the `silicon_wcet` smoke test. CCNT measures
+the instrumented router; STM0 measures elapsed caller time, including blocking,
+in a separate uninstrumented build. The counter pair is a reference, not
+subtracted. Repeated cases discard one warmup and retain 128 samples. Three
+IRQ setup calls consume resources and run once per boot; do not infer a tail
+latency for them. Observed maxima are not WCET bounds.
+
 ## References
 
 - [TC275 Lite Kit user manual](https://www.infineon.com/assets/row/public/documents/10/44/infineon-aurix-tc275-lite-kit-usermanual-en.pdf)
