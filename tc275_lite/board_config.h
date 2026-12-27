@@ -201,8 +201,8 @@
  * relying on WAIT wakeup (see ulmk_arch_cpu_idle).
  */
 #define ULMK_BOARD_IDLE_IS_WAIT		1
-#define ULMK_BOARD_MPU_NUM_DPR		18
-#define ULMK_BOARD_MPU_NUM_CPR		10
+#define ULMK_BOARD_MPU_NUM_DPR		16
+#define ULMK_BOARD_MPU_NUM_CPR		8
 
 /*
  * TriCore ISA: TC275 CPU0 is TC1.6E → 1.6.1.  QEMU tc3xx boards use 1.6.2.

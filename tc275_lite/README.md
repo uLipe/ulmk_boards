@@ -297,6 +297,10 @@ Class contracts come from `ulmk_apps/ulmk_device_classes`.
 
 ## Hardware notes
 
+- **MPU:** 16 data ranges and 8 code ranges on each core
+  ([TC27x-D UM §5.8.3](https://www.infineon.com/assets/row/public/documents/10/44/infineon-tc27x-d-step-usermanual-en.pdf)).
+  Lazy windows wrap from DPR15 to `ULMK_ARCH_MPU_USER_DPR_BASE`; the
+  `silicon_mem_grant` case `rotate_64` exercises repeated rotations.
 - **Crystal:** 20 MHz → **200 MHz** CPU (`ULMK_BOARD_FCPU_HZ`); STM @ **100 MHz** (`ULMK_BOARD_FSTM_HZ`).
 - **Console:** ASCLIN0 on **P14.0** (TX) / **P14.1** (RX), 115200 8N1.  `ULMK_BOARD_FA_HZ`
   must match Baud2 (`fMAX / BAUD2DIV` = 200 MHz with the iLLD 200 MHz CCU profile).
