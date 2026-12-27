@@ -13,13 +13,12 @@
 #include "Vadc/Std/IfxVadc.h"
 
 #define ADC_STACK		1536u
-#define ADC_MAP_SIZE		0x1000u
 #define ADC_MAX_GROUPS		8u
 #define ADC_NOTIF_BIT		0u
 #define ADC_SRPN		ULMK_BOARD_IRQ_VADC_G0
 #define ADC_SRC			ULMK_BOARD_SRC_VADC_G0_SR0
 
-ulmk_ep_t g_adc_ep;
+ulmk_ep_t g_adc_ep __attribute__((section(".user_bss")));
 static ulmk_notif_t g_irq_notif __attribute__((section(".user_bss")));
 static uint8_t g_group __attribute__((section(".user_bss")));
 static uint8_t g_channel __attribute__((section(".user_bss")));
@@ -86,7 +85,6 @@ static void adc_server(void *arg)
 {
 	Ifx_VADC *vadc;
 	Ifx_VADC_G *g;
-	void *mapped;
 	ulmk_msg_t msg;
 	ulmk_msg_t reply;
 	ulmk_tid_t sender;
@@ -100,23 +98,23 @@ static void adc_server(void *arg)
 	 * Recv before MMIO map — same rationale as pwm_server (DM peer
 	 * starvation if map fails and spins).
 	 */
-	mapped = NULL;
+	vadc = NULL;
 	for (;;) {
 		if (ulmk_ep_recv(g_adc_ep, &msg, &sender) != ULMK_OK)
 			continue;
 		reply.label = 0u;
 		reply.words[0] = (uint32_t)ULMK_OK;
 		reply.words[1] = 0u;
-		if (!mapped) {
-			mapped = ulmk_mem_map((void *)&MODULE_VADC, ADC_MAP_SIZE,
-					      ULMK_PERM_READ | ULMK_PERM_WRITE,
-					      ULMK_MMAP_PERIPH);
-			if (!mapped) {
+		if (!vadc) {
+			vadc = ulmk_mem_map((void *)(uintptr_t)ULMK_DT_VADC_BASE,
+					    ULMK_DT_VADC_SIZE,
+					    ULMK_PERM_READ | ULMK_PERM_WRITE,
+					    ULMK_MMAP_PERIPH);
+			if (!vadc) {
 				reply.words[0] = (uint32_t)ULMK_ENOMEM;
 				ulmk_ep_reply(sender, &reply);
 				continue;
 			}
-			vadc = (Ifx_VADC *)mapped;
 		}
 
 		if (msg.label == ADC_MSG_CONFIG) {
@@ -191,13 +189,13 @@ ulmk_tid_t adc_init(uint8_t n)
 	attr.priority = 3u;
 	attr.stack_size = ADC_STACK;
 	attr.privilege = ULMK_PRIV_DRIVER;
+	attr.caps = ULMK_CAP_MAP_PERIPH | ULMK_CAP_IRQ;
+	attr.resource_mask = ULMK_BOARD_RESOURCE(VADC);
 	tid = ulmk_thread_create(&attr);
 	if (tid == ULMK_TID_INVALID) {
 		ulmk_ep_destroy(g_adc_ep);
 		g_adc_ep = ULMK_EP_INVALID;
 		return ULMK_TID_INVALID;
 	}
-	ulmk_cap_grant(tid, ULMK_CAP_MAP_PERIPH);
-	ulmk_cap_grant(tid, ULMK_CAP_IRQ);
 	return tid;
 }

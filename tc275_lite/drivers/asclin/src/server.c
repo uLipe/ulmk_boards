@@ -13,13 +13,11 @@
 #include "Asclin/Std/IfxAsclin.h"
 
 #define ASCLIN_STACK_SIZE	2048u
-#define ASCLIN_MAP_SIZE		0x100u
 #define ASCLIN_NOTIF_TX		0u
 #define ASCLIN_NOTIF_RX		1u
 #define ASCLIN_CLK_SETTLE	100000u
 
 typedef struct {
-	uint8_t       n;
 	asclin_pins_t pins;
 	uint8_t       tx_alt;
 	uint32_t      baud;
@@ -32,19 +30,8 @@ typedef struct {
 	uintptr_t     rx_src;
 } asclin_args_t;
 
-ulmk_ep_t g_asclin_eps[ASCLIN_MAX];
+ulmk_ep_t g_asclin_eps[ASCLIN_MAX] __attribute__((section(".user_bss")));
 static asclin_args_t g_args[ASCLIN_MAX] __attribute__((section(".user_bss")));
-
-static Ifx_ASCLIN *asclin_module(uint8_t n)
-{
-	switch (n) {
-	case 0u: return &MODULE_ASCLIN0;
-	case 1u: return &MODULE_ASCLIN1;
-	case 2u: return &MODULE_ASCLIN2;
-	case 3u: return &MODULE_ASCLIN3;
-	default: return NULL;
-	}
-}
 
 static void asclin_set_clock(Ifx_ASCLIN *asc, IfxAsclin_ClockSource src)
 {
@@ -62,9 +49,10 @@ static void asclin_set_clock(Ifx_ASCLIN *asc, IfxAsclin_ClockSource src)
 	}
 }
 
-static void pinmux_asclin(const asclin_args_t *a)
+static int pinmux_asclin(const asclin_args_t *a)
 {
 	pinmux_cfg_t cfg;
+	int rc;
 
 	cfg.port  = a->pins.tx_port;
 	cfg.pin   = a->pins.tx_pin;
@@ -72,7 +60,10 @@ static void pinmux_asclin(const asclin_args_t *a)
 	cfg.pull  = PINMUX_PULL_NONE;
 	cfg.alt   = a->tx_alt;
 	cfg.flags = 0u;
-	(void)pinmux_apply(&cfg);
+	rc = pinmux_config(0u, &cfg);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
 
 	cfg.port  = a->pins.rx_port;
 	cfg.pin   = a->pins.rx_pin;
@@ -80,7 +71,7 @@ static void pinmux_asclin(const asclin_args_t *a)
 	cfg.pull  = PINMUX_PULL_UP;
 	cfg.alt   = PINMUX_ALT_GPIO;
 	cfg.flags = 0u;
-	(void)pinmux_apply(&cfg);
+	return pinmux_config(0u, &cfg);
 }
 
 static void hw_set_baud(Ifx_ASCLIN *asc, uint32_t baud, uint32_t fa_hz)
@@ -208,27 +199,19 @@ static void asclin_server(void *arg)
 {
 	asclin_args_t *a = (asclin_args_t *)arg;
 	Ifx_ASCLIN *asc;
-	void *mapped;
+	int rc;
 	ulmk_msg_t msg;
 	ulmk_msg_t reply;
 	ulmk_tid_t sender;
 	uint8_t b;
 
-	asc = asclin_module(a->n);
-	if (!asc)
-		for (;;)
-			;
-
-	mapped = ulmk_mem_map((void *)asc, ASCLIN_MAP_SIZE,
-			      ULMK_PERM_READ | ULMK_PERM_WRITE,
-			      ULMK_MMAP_PERIPH);
-	if (!mapped)
-		for (;;)
-			;
-	asc = (Ifx_ASCLIN *)mapped;
-
-	pinmux_asclin(a);
-	hw_init(asc, &a->pins, a->baud, a->fa_hz);
+	asc = ulmk_mem_map((void *)(uintptr_t)ULMK_DT_ASCLIN0_BASE,
+			   ULMK_DT_ASCLIN0_SIZE, ULMK_PERM_READ | ULMK_PERM_WRITE,
+			   ULMK_MMAP_PERIPH);
+	rc = asc ? pinmux_asclin(a) : ULMK_EPERM;
+	if (rc == ULMK_OK) {
+		hw_init(asc, &a->pins, a->baud, a->fa_hz);
+	}
 
 	for (;;) {
 		if (ulmk_ep_recv(a->ep, &msg, &sender) != ULMK_OK)
@@ -236,6 +219,11 @@ static void asclin_server(void *arg)
 		reply.label = 0u;
 		reply.words[0] = (uint32_t)ULMK_EINVAL;
 		reply.words[1] = 0u;
+		if (rc != ULMK_OK) {
+			reply.words[0] = (uint32_t)rc;
+			ulmk_ep_reply(sender, &reply);
+			continue;
+		}
 		b = 0u;
 		switch (msg.label) {
 		case ASCLIN_MSG_TX_BYTE:
@@ -280,6 +268,12 @@ ulmk_tid_t asclin_init(uint8_t n, const asclin_pins_t *pins,
 	if (n != 0u)
 		return ULMK_TID_INVALID;
 
+	/* Console-only boots do not go through board_services_init(). */
+	if (g_pinmux_eps[0] == ULMK_EP_INVALID &&
+	    pinmux_init(0u) == ULMK_TID_INVALID) {
+		return ULMK_TID_INVALID;
+	}
+
 	if (!pins) {
 		def.tx_port = ULMK_BOARD_ASCLIN0_TX_PORT;
 		def.tx_pin  = ULMK_BOARD_ASCLIN0_TX_PIN;
@@ -299,7 +293,6 @@ ulmk_tid_t asclin_init(uint8_t n, const asclin_pins_t *pins,
 		return ULMK_TID_INVALID;
 	}
 
-	g_args[n].n = n;
 	g_args[n].pins = *pins;
 	g_args[n].tx_alt = ULMK_BOARD_ASCLIN0_TX_ALT;
 	g_args[n].baud = baud;
@@ -332,14 +325,14 @@ ulmk_tid_t asclin_init(uint8_t n, const asclin_pins_t *pins,
 	attr.priority   = 1u;
 	attr.stack_size = ASCLIN_STACK_SIZE;
 	attr.privilege  = ULMK_PRIV_DRIVER;
+	attr.caps = ULMK_CAP_MAP_PERIPH | ULMK_CAP_IRQ;
+	attr.resource_mask = ULMK_BOARD_RESOURCE(ASCLIN0);
 
 	tid = ulmk_thread_create(&attr);
 	if (tid == ULMK_TID_INVALID) {
 		ulmk_ep_destroy(ep);
 		return ULMK_TID_INVALID;
 	}
-	ulmk_cap_grant(tid, ULMK_CAP_MAP_PERIPH);
-	ulmk_cap_grant(tid, ULMK_CAP_IRQ);
 	g_asclin_eps[n] = ep;
 	return tid;
 }

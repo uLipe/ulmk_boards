@@ -12,14 +12,11 @@
 #include <stdint.h>
 #include "pwm_internal.h"
 #include "board_config.h"
-#include "pinmux_internal.h"
+#include <pinmux.h>
 #include "IfxGtm_reg.h"
 #include "Gtm/Std/IfxGtm_Tom.h"
 
 #define PWM_STACK		2048u
-#define PWM_TOM_MAP_SIZE	0x1000u
-#define PWM_CMU_MAP_SIZE	0x100u
-#define PWM_TOUT_MAP_SIZE	0x40u
 #define PWM_FXCLK_DIV		16u	/* CMU FXCLK1 */
 
 struct pwm_ch {
@@ -56,7 +53,7 @@ static const struct pwm_board_ch g_board_ch[PWM_MAX_CH] = {
 	},
 };
 
-ulmk_ep_t g_pwm_ep;
+ulmk_ep_t g_pwm_ep __attribute__((section(".user_bss")));
 static struct pwm_ch g_ch[PWM_MAX_CH] __attribute__((section(".user_bss")));
 static Ifx_GTM_TOM *g_tom __attribute__((section(".user_bss")));
 static volatile uint32_t *g_cmu_clk_en __attribute__((section(".user_bss")));
@@ -109,7 +106,7 @@ static void tout_route(uint8_t tout_n, uint8_t tout_sel)
 	rmw32(&g_toutsel[reg_i], mask, val);
 }
 
-static void pin_tom_alt(uint8_t port, uint8_t pin, uint8_t alt)
+static int pin_tom_alt(uint8_t port, uint8_t pin, uint8_t alt)
 {
 	pinmux_cfg_t cfg;
 
@@ -119,7 +116,7 @@ static void pin_tom_alt(uint8_t port, uint8_t pin, uint8_t alt)
 	cfg.pull  = PINMUX_PULL_NONE;
 	cfg.alt   = alt ? alt : 1u;
 	cfg.flags = 0u;
-	(void)pinmux_apply(&cfg);
+	return pinmux_config(0u, &cfg);
 }
 
 static uint16_t freq_to_period(uint32_t freq_hz)
@@ -207,13 +204,17 @@ static int ch_hw_start(uint8_t ch)
 	IfxGtm_Tom_Ch tch;
 	Ifx_GTM_TOM_TGC *tgc;
 	uint16_t cm1;
+	int rc;
 
 	cmu_ensure();
 	tch = (IfxGtm_Tom_Ch)g_ch[ch].tom_ch;
 	tgc = IfxGtm_Tom_Ch_getTgcPointer(g_tom, 1u); /* CH8..15 → TGC1 */
 
 	tout_route(g_ch[ch].tout_n, g_ch[ch].tout_sel);
-	pin_tom_alt(g_ch[ch].port, g_ch[ch].pin, g_ch[ch].alt);
+	rc = pin_tom_alt(g_ch[ch].port, g_ch[ch].pin, g_ch[ch].alt);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
 
 	IfxGtm_Tom_Ch_setClockSource(g_tom, tch, IfxGtm_Tom_Ch_ClkSrc_cmuFxclk1);
 	IfxGtm_Tom_Ch_setResetSource(g_tom, tch, IfxGtm_Tom_Ch_ResetEvent_onCm0);
@@ -250,34 +251,17 @@ static void ch_hw_stop(uint8_t ch)
 
 static int pwm_map_mmio(void)
 {
-	void *mapped;
-
-	mapped = ulmk_mem_map((void *)(uintptr_t)ULMK_BOARD_GTM_TOM0_BASE,
-			      PWM_TOM_MAP_SIZE,
-			      ULMK_PERM_READ | ULMK_PERM_WRITE,
-			      ULMK_MMAP_PERIPH);
-	if (!mapped)
-		return -1;
-	g_tom = (Ifx_GTM_TOM *)mapped;
-
-	mapped = ulmk_mem_map((void *)(uintptr_t)ULMK_BOARD_GTM_CMU_BASE,
-			      PWM_CMU_MAP_SIZE,
-			      ULMK_PERM_READ | ULMK_PERM_WRITE,
-			      ULMK_MMAP_PERIPH);
-	if (!mapped)
-		return -1;
-	g_cmu_clk_en = (volatile uint32_t *)mapped;		/* +0x00 CLK_EN */
+	if (!ulmk_mem_map((void *)(uintptr_t)ULMK_DT_GTM_BASE,
+			  ULMK_DT_GTM_SIZE, ULMK_PERM_READ | ULMK_PERM_WRITE,
+			  ULMK_MMAP_PERIPH)) {
+		return ULMK_ENOMEM;
+	}
+	g_tom = (Ifx_GTM_TOM *)(uintptr_t)ULMK_BOARD_GTM_TOM0_BASE;
+	g_cmu_clk_en = (volatile uint32_t *)(uintptr_t)ULMK_BOARD_GTM_CMU_BASE;
 	g_cmu_gclk_num = g_cmu_clk_en + 1;			/* +0x04 */
 	g_cmu_gclk_den = g_cmu_clk_en + 2;			/* +0x08 */
-
-	mapped = ulmk_mem_map((void *)(uintptr_t)ULMK_BOARD_GTM_TOUTSEL_BASE,
-			      PWM_TOUT_MAP_SIZE,
-			      ULMK_PERM_READ | ULMK_PERM_WRITE,
-			      ULMK_MMAP_PERIPH);
-	if (!mapped)
-		return -1;
-	g_toutsel = (volatile uint32_t *)mapped;
-	return 0;
+	g_toutsel = (volatile uint32_t *)(uintptr_t)ULMK_BOARD_GTM_TOUTSEL_BASE;
+	return ULMK_OK;
 }
 
 static void pwm_server(void *arg)
@@ -371,12 +355,13 @@ ulmk_tid_t pwm_init(uint8_t mod)
 	attr.priority = 3u;
 	attr.stack_size = PWM_STACK;
 	attr.privilege = ULMK_PRIV_DRIVER;
+	attr.caps = ULMK_CAP_MAP_PERIPH;
+	attr.resource_mask = ULMK_BOARD_RESOURCE(GTM);
 	tid = ulmk_thread_create(&attr);
 	if (tid == ULMK_TID_INVALID) {
 		ulmk_ep_destroy(g_pwm_ep);
 		g_pwm_ep = ULMK_EP_INVALID;
 		return ULMK_TID_INVALID;
 	}
-	ulmk_cap_grant(tid, ULMK_CAP_MAP_PERIPH);
 	return tid;
 }

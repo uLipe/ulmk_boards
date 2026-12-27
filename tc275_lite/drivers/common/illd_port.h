@@ -1,37 +1,51 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * drivers/common/illd_port.h — resolve MODULE_Pxx + MPU map helper.
+ * drivers/common/illd_port.h — pinmux server's PORT inventory.
  */
 #ifndef ILLD_PORT_H
 #define ILLD_PORT_H
 
 #include <stdint.h>
-#include <stddef.h>
-#include "IfxPort_reg.h"
+#include <ulmk/microkernel.h>
+#include "board_config.h"
 #include "Port/Std/IfxPort.h"
 
-#define ILLD_PORT_MAP_SIZE	0x100u
+#define ILLD_PORTS(X)							\
+	X(0u, P00) X(2u, P02) X(10u, P10) X(11u, P11) X(12u, P12)	\
+	X(13u, P13) X(14u, P14) X(15u, P15) X(20u, P20) X(21u, P21)	\
+	X(22u, P22) X(23u, P23) X(32u, P32) X(33u, P33) X(34u, P34)
 
-static inline Ifx_P *illd_port_module(uint8_t port)
+#define ILLD_PORT_BIT(n, name)	| ULMK_BOARD_RESOURCE(name)
+#define ILLD_PORT_MASK		(UINT64_C(0) ILLD_PORTS(ILLD_PORT_BIT))
+
+static inline Ifx_P *illd_port_map(uint8_t port, uint64_t *mapped)
 {
+	uintptr_t base;
+	size_t size;
+	uint64_t bit;
+
+#define PORT_CASE(n, name)					\
+	case n:							\
+		base = ULMK_DT_##name##_BASE;			\
+		size = ULMK_DT_##name##_SIZE;			\
+		bit = ULMK_BOARD_RESOURCE(name);		\
+		break;
 	switch (port) {
-	case 0u:  return &MODULE_P00;
-	case 2u:  return &MODULE_P02;
-	case 10u: return &MODULE_P10;
-	case 11u: return &MODULE_P11;
-	case 12u: return &MODULE_P12;
-	case 13u: return &MODULE_P13;
-	case 14u: return &MODULE_P14;
-	case 15u: return &MODULE_P15;
-	case 20u: return &MODULE_P20;
-	case 21u: return &MODULE_P21;
-	case 22u: return &MODULE_P22;
-	case 23u: return &MODULE_P23;
-	case 32u: return &MODULE_P32;
-	case 33u: return &MODULE_P33;
-	case 34u: return &MODULE_P34;
-	default:  return NULL;
+	ILLD_PORTS(PORT_CASE)
+	default:
+		return NULL;
 	}
+#undef PORT_CASE
+
+	if (!(*mapped & bit)) {
+		if (!ulmk_mem_map((void *)base, size,
+				  ULMK_PERM_READ | ULMK_PERM_WRITE,
+				  ULMK_MMAP_PERIPH)) {
+			return NULL;
+		}
+		*mapped |= bit;
+	}
+	return (Ifx_P *)base;
 }
 
 /*

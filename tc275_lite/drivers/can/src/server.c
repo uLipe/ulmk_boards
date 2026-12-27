@@ -17,12 +17,10 @@
 #include "can_internal.h"
 #include "board_config.h"
 #include "pinmux_internal.h"
-#include "Port/Std/IfxPort.h"
 #include "IfxCan_reg.h"
 #include "Multican/Std/IfxMultican.h"
 
 #define CAN_STACK		2048u
-#define CAN_MAP_SIZE		0x2000u
 #define CAN_NOTIF_RX		0u
 #define CAN_SRPN		ULMK_BOARD_IRQ_CAN0
 #define CAN_SRC			ULMK_BOARD_SRC_CAN0_INT0
@@ -50,7 +48,7 @@ typedef struct {
 	ulmk_notif_t        irq_notif;
 } can_args_t;
 
-ulmk_ep_t g_can_eps[CAN_MAX];
+ulmk_ep_t g_can_eps[CAN_MAX] __attribute__((section(".user_bss")));
 static can_args_t g_args[CAN_MAX] __attribute__((section(".user_bss")));
 static Ifx_CAN *g_mcan __attribute__((section(".user_bss")));
 static Ifx_CAN_MO *g_mo_tx __attribute__((section(".user_bss")));
@@ -84,28 +82,31 @@ static int panel_cmd(Ifx_CAN *mcan, uint32_t cmd, uint32_t arg2, uint32_t arg1)
 	return ULMK_OK;
 }
 
-static void pin_nen_low(uint8_t port, uint8_t pin)
+static int pin_nen_low(uint8_t port, uint8_t pin)
 {
 	pinmux_cfg_t cfg;
-	Ifx_P *p;
+	int rc;
 
-	if (port == 0xFFu)
-		return;
+	if (port == 0xFFu) {
+		return ULMK_OK;
+	}
 	cfg.port  = port;
 	cfg.pin   = pin;
 	cfg.dir   = PINMUX_DIR_OUT;
 	cfg.pull  = PINMUX_PULL_NONE;
 	cfg.alt   = PINMUX_ALT_GPIO;
 	cfg.flags = 0u;
-	(void)pinmux_apply(&cfg);
-	p = pinmux_port(port);
-	if (p)
-		p->OMR.U = (1u << (16u + (uint32_t)pin));
+	rc = pinmux_config(0u, &cfg);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	return pinmux_set((uint16_t)((port << 8) | pin), 0);
 }
 
-static void pinmux_can(const struct can_board_cfg *cfg)
+static int pinmux_can(const struct can_board_cfg *cfg)
 {
 	pinmux_cfg_t pm;
+	int rc;
 
 	pm.port  = cfg->tx_port;
 	pm.pin   = cfg->tx_pin;
@@ -113,16 +114,22 @@ static void pinmux_can(const struct can_board_cfg *cfg)
 	pm.pull  = PINMUX_PULL_NONE;
 	pm.alt   = cfg->tx_alt;
 	pm.flags = 0u;
-	(void)pinmux_apply(&pm);
+	rc = pinmux_config(0u, &pm);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
 
 	pm.port  = cfg->rx_port;
 	pm.pin   = cfg->rx_pin;
 	pm.dir   = PINMUX_DIR_IN;
 	pm.pull  = PINMUX_PULL_UP;
 	pm.alt   = PINMUX_ALT_GPIO;
-	(void)pinmux_apply(&pm);
+	rc = pinmux_config(0u, &pm);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
 
-	pin_nen_low(cfg->nen_port, cfg->nen_pin);
+	return pin_nen_low(cfg->nen_port, cfg->nen_pin);
 }
 
 static uint32_t bitrate_to_btr(uint32_t bitrate)
@@ -203,12 +210,9 @@ static int hw_start(const struct can_board_cfg *cfg, uint32_t bitrate)
 	uint8_t list_rx;
 	int rc;
 
-	pinmux_can(cfg);
-
-	if (g_mcan->MCR.B.CLKSEL == 0u) {
-		g_mcan->MCR.B.CLKSEL = 0u;
-		g_mcan->MCR.B.CLKSEL = 1u;
-		g_mcan->FDR.U = (1u << 14) | 1023u;
+	rc = pinmux_can(cfg);
+	if (rc != ULMK_OK) {
+		return rc;
 	}
 
 	IfxMultican_waitListReady(g_mcan);
@@ -338,7 +342,7 @@ static int rx_frame(can_frame_t *f)
 static void can_server(void *arg)
 {
 	can_args_t *a = arg;
-	void *mapped;
+	int init_rc;
 	ulmk_msg_t msg;
 	ulmk_msg_t reply;
 	ulmk_tid_t sender;
@@ -346,18 +350,11 @@ static void can_server(void *arg)
 	uint32_t bits;
 	int rc;
 
-	mapped = ulmk_mem_map((void *)(uintptr_t)ULMK_BOARD_CAN_BASE,
-			      CAN_MAP_SIZE,
+	g_mcan = ulmk_mem_map((void *)(uintptr_t)ULMK_DT_CAN_BASE,
+			      ULMK_DT_CAN_SIZE,
 			      ULMK_PERM_READ | ULMK_PERM_WRITE,
 			      ULMK_MMAP_PERIPH);
-	if (!mapped)
-		for (;;)
-			;
-	g_mcan = (Ifx_CAN *)mapped;
-
-	if (hw_start(&a->cfg, a->bitrate) != ULMK_OK)
-		for (;;)
-			;
+	init_rc = g_mcan ? hw_start(&a->cfg, a->bitrate) : ULMK_EPERM;
 
 	for (;;) {
 		if (ulmk_ep_recv(a->ep, &msg, &sender) != ULMK_OK)
@@ -368,7 +365,9 @@ static void can_server(void *arg)
 		reply.words[2] = 0u;
 		reply.words[3] = 0u;
 
-		if (msg.label == CAN_MSG_SEND) {
+		if (init_rc != ULMK_OK) {
+			reply.words[0] = (uint32_t)init_rc;
+		} else if (msg.label == CAN_MSG_SEND) {
 			frame.id = msg.words[0];
 			frame.dlc = (uint8_t)msg.words[1];
 			frame.data[0] = (uint8_t)(msg.words[2] & 0xFFu);
@@ -466,13 +465,13 @@ ulmk_tid_t can_init(uint8_t n, uint32_t bitrate, int loopback)
 	attr.priority = 3u;
 	attr.stack_size = CAN_STACK;
 	attr.privilege = ULMK_PRIV_DRIVER;
+	attr.caps = ULMK_CAP_MAP_PERIPH | ULMK_CAP_IRQ;
+	attr.resource_mask = ULMK_BOARD_RESOURCE(CAN);
 	tid = ulmk_thread_create(&attr);
 	if (tid == ULMK_TID_INVALID) {
 		ulmk_ep_destroy(ep);
 		return ULMK_TID_INVALID;
 	}
-	ulmk_cap_grant(tid, ULMK_CAP_MAP_PERIPH);
-	ulmk_cap_grant(tid, ULMK_CAP_IRQ);
 	g_can_eps[n] = ep;
 	return tid;
 }

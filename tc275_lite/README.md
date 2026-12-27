@@ -120,6 +120,26 @@ userspace: those call `mfcr` via EndInit helpers and trap at `ULMK_PRIV_DRIVER`.
 Driver servers use iLLD **SFR types + IFX_INLINE** APIs after `ulmk_mem_map`.
 License: IFASLL (see `deps/illd_tc2x/IFASLL202501.pdf`); board MIT sources stay separate.
 
+### MMIO ownership
+
+`dts/board.dts` assigns one ID per device, not one for the `PERIPH`
+aperture. The BSP checks module clocks before publishing probed IDs.
+Each hardware server receives `ULMK_CAP_MAP_PERIPH` and its device bit at
+creation, then maps the whole block in its own thread. Only IRQ consumers
+also receive `ULMK_CAP_IRQ`. SRC, INT, CPU control and STM2 remain private
+to the kernel; passing an SRC address to `ulmk_irq_bind_hw` needs no SRC map.
+
+- Pinmux maps supported PORTs on demand. GPIO, ASCLIN, CAN, I2C and PWM use
+  IPC for pad configuration and digital I/O, including CAN's transceiver enable.
+- GPIO maps only `SCU_ERU` (ID 23). The console front end and device-manager
+  adapters are IPC clients without MMIO capabilities.
+- `board_timer_start` maps `STM0` (ID 21) read-only for the root. A thread
+  with explicit capabilities that reads `board_timer_now_ticks()` needs
+  `ULMK_BOARD_RESOURCE(STM0)` and its own `board_timer_map_clock()` call.
+  Sleep needs neither. `silicon_irq_stress` skips tick startup and maps STM0
+  read/write instead. `STM1` (ID 22) is available only on UP; CPU1 owns it
+  on SMP.
+
 ### Using extra peripherals from an app
 
 ```c
@@ -290,7 +310,7 @@ Polls Button1 (**P00.7**, no ERU REQ) via `gpio_get()` + `board_timer_sleep_us()
 On press, toggles LED1/LED2 (one on, the other off).
 
 `gpio_subscribe()` is separate: pins with an **SCU ERU** REQ (e.g. **P00.4** /
-REQ7) get edge IRQs from the GPIO IRQ thread (`SRC_SCUERU0` / EIFR).
+REQ7, channel 2) get edge IRQs via the GPIO server (`SRC_SCUERU0` / EIFR).
 
 ### Device-manager demos (`*_dm`)
 

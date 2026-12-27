@@ -27,7 +27,7 @@ typedef struct {
 } pinmux_cfg_t;
 
 /*
- * pinmux_init — map board PORT modules once and start the pinmux server.
+ * pinmux_init — start the server; it maps each PORT on first use.
  * @p n is the pinmux controller instance (Lite Kit: 0 only).
  */
 ulmk_tid_t pinmux_init(uint8_t n);

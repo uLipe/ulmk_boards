@@ -11,13 +11,12 @@
 #include <stddef.h>
 #include "i2c_internal.h"
 #include "board_config.h"
-#include "pinmux_internal.h"
+#include <pinmux.h>
 #include "IfxI2c_reg.h"
 #include "I2c/Std/IfxI2c.h"
 
 #define I2C_STACK		1536u
 #define I2C_XFER_MAX		8u
-#define I2C_MAP_SIZE		0x100u
 #define I2C_NOTIF_PROTO		0u
 #define I2C_SRPN		ULMK_BOARD_IRQ_I2C0_P
 #define I2C_SRC			ULMK_BOARD_SRC_I2C0_P
@@ -34,14 +33,15 @@ typedef struct {
 	ulmk_ep_t  ep;
 } i2c_args_t;
 
-ulmk_ep_t g_i2c_eps[I2C_MAX];
+ulmk_ep_t g_i2c_eps[I2C_MAX] __attribute__((section(".user_bss")));
 static i2c_args_t g_args[I2C_MAX] __attribute__((section(".user_bss")));
 static Ifx_I2C *g_i2c __attribute__((section(".user_bss")));
 static ulmk_notif_t g_irq_notif __attribute__((section(".user_bss")));
 
-static void pinmux_i2c(const i2c_args_t *a)
+static int pinmux_i2c(const i2c_args_t *a)
 {
 	pinmux_cfg_t cfg;
+	int rc;
 
 	cfg.port  = a->scl_port;
 	cfg.pin   = a->scl_pin;
@@ -49,12 +49,15 @@ static void pinmux_i2c(const i2c_args_t *a)
 	cfg.pull  = PINMUX_PULL_NONE;
 	cfg.alt   = a->scl_alt;
 	cfg.flags = PINMUX_F_OPENDRAIN;
-	(void)pinmux_apply(&cfg);
+	rc = pinmux_config(0u, &cfg);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
 
 	cfg.port  = a->sda_port;
 	cfg.pin   = a->sda_pin;
 	cfg.alt   = a->sda_alt;
-	(void)pinmux_apply(&cfg);
+	return pinmux_config(0u, &cfg);
 }
 
 static int wait_protocol(Ifx_I2C *i2c)
@@ -315,20 +318,15 @@ static void i2c_server(void *arg)
 	uint8_t addr8;
 	size_t len;
 	int rc;
-	void *mapped;
+	int init_rc;
 
-	mapped = ulmk_mem_map((void *)(uintptr_t)ULMK_BOARD_I2C0_BASE,
-			      I2C_MAP_SIZE,
-			      ULMK_PERM_READ | ULMK_PERM_WRITE,
-			      ULMK_MMAP_PERIPH);
-	if (!mapped)
-		for (;;)
-			;
-	g_i2c = (Ifx_I2C *)mapped;
-	pinmux_i2c(a);
-	if (hw_start() != ULMK_OK)
-		for (;;)
-			;
+	g_i2c = ulmk_mem_map((void *)(uintptr_t)ULMK_DT_I2C0_BASE,
+			     ULMK_DT_I2C0_SIZE, ULMK_PERM_READ | ULMK_PERM_WRITE,
+			     ULMK_MMAP_PERIPH);
+	init_rc = g_i2c ? pinmux_i2c(a) : ULMK_EPERM;
+	if (init_rc == ULMK_OK) {
+		init_rc = hw_start();
+	}
 
 	for (;;) {
 		if (ulmk_ep_recv(a->ep, &msg, &sender) != ULMK_OK)
@@ -342,7 +340,9 @@ static void i2c_server(void *arg)
 		addr8 = (uint8_t)((msg.words[0] & 0x7Fu) << 1);
 		len = (size_t)msg.words[1];
 
-		if (msg.label == I2C_MSG_WRITE) {
+		if (init_rc != ULMK_OK) {
+			reply.words[0] = (uint32_t)init_rc;
+		} else if (msg.label == I2C_MSG_WRITE) {
 			unpack_data(&msg, buf, len);
 			rc = master_write(g_i2c, addr8, buf, len);
 			reply.words[0] = (uint32_t)(int32_t)rc;
@@ -403,13 +403,13 @@ ulmk_tid_t i2c_init(uint8_t n, uint32_t bitrate_hz)
 	attr.priority = 3u;
 	attr.stack_size = I2C_STACK;
 	attr.privilege = ULMK_PRIV_DRIVER;
+	attr.caps = ULMK_CAP_MAP_PERIPH | ULMK_CAP_IRQ;
+	attr.resource_mask = ULMK_BOARD_RESOURCE(I2C0);
 	tid = ulmk_thread_create(&attr);
 	if (tid == ULMK_TID_INVALID) {
 		ulmk_ep_destroy(ep);
 		return ULMK_TID_INVALID;
 	}
-	ulmk_cap_grant(tid, ULMK_CAP_MAP_PERIPH);
-	ulmk_cap_grant(tid, ULMK_CAP_IRQ);
 	g_i2c_eps[n] = ep;
 	return tid;
 }
