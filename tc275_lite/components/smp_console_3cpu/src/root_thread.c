@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * smp_console_3cpu — smoke: one DRIVER thread pinned per core, say hello.
+ * smp_console_3cpu — smoke: one console client pinned per core.
  *
  * Build: --enable-smp --component smp_console_3cpu
  * Expect: "on CPU0", "on CPU1", "on CPU2" in the UART capture.
@@ -47,7 +47,7 @@ static void worker(void *arg)
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
-	ulmk_thread_attr_t attr;
+	ulmk_thread_attr_t attr = { .caps = ULMK_CAP_NONE };
 	ulmk_tid_t tid;
 	uint32_t cpu;
 
@@ -74,8 +74,7 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 		attr.arg        = (void *)(uintptr_t)cpu;
 		attr.priority   = 5u;
 		attr.stack_size = 2048u;
-		attr.privilege  = ULMK_PRIV_DRIVER;
-		attr.caps       = ULMK_CAP_INHERIT;
+		attr.privilege  = ULMK_PRIV_USER;
 		attr.cpu        = (uint8_t)cpu;
 		tid = ulmk_thread_create(&attr);
 		if (tid == ULMK_TID_INVALID) {

@@ -134,7 +134,7 @@ static void thr_client(void *arg)
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
-	ulmk_thread_attr_t attr;
+	ulmk_thread_attr_t attr = { .caps = ULMK_CAP_NONE };
 	ulmk_tid_t tid;
 	ulmk_ep_t ep;
 
@@ -190,8 +190,7 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	attr.arg        = (void *)(uintptr_t)ep;
 	attr.priority   = 4u;
 	attr.stack_size = 3072u;
-	attr.privilege  = ULMK_PRIV_DRIVER;
-	attr.caps       = ULMK_CAP_INHERIT;
+	attr.privilege  = ULMK_PRIV_USER;
 	attr.cpu        = 2u;
 	tid = ulmk_thread_create(&attr);
 	if (tid == ULMK_TID_INVALID) {
@@ -205,8 +204,7 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	attr.arg        = (void *)(uintptr_t)PWM_CH_LED1;
 	attr.priority   = 5u;
 	attr.stack_size = 2048u;
-	attr.privilege  = ULMK_PRIV_DRIVER;
-	attr.caps       = ULMK_CAP_INHERIT;
+	attr.privilege  = ULMK_PRIV_USER;
 	attr.cpu        = 0u;
 	tid = ulmk_thread_create(&attr);
 	if (tid == ULMK_TID_INVALID) {
@@ -220,8 +218,7 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	attr.arg        = (void *)(uintptr_t)PWM_CH_LED2;
 	attr.priority   = 5u;
 	attr.stack_size = 2048u;
-	attr.privilege  = ULMK_PRIV_DRIVER;
-	attr.caps       = ULMK_CAP_INHERIT;
+	attr.privilege  = ULMK_PRIV_USER;
 	attr.cpu        = 1u;
 	tid = ulmk_thread_create(&attr);
 	if (tid == ULMK_TID_INVALID) {

@@ -364,7 +364,8 @@ ulmk_tid_t board_console_start(const ulmk_boot_info_t *info)
 	attr.arg        = NULL;
 	attr.priority   = 1u;
 	attr.stack_size = CONSOLE_STACK;
-	attr.privilege  = ULMK_PRIV_DRIVER;
+	attr.privilege  = ULMK_PRIV_USER;
+	attr.caps       = ULMK_CAP_NONE;
 
 	tid = ulmk_thread_create(&attr);
 	if (tid == ULMK_TID_INVALID) {
