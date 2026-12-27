@@ -2,7 +2,12 @@
 
 BSP for the **Witte Technology Linum** board (`st,stm32h753`).
 
-DTS reference (not parsed by the build): [`dts/zephyr.dts`](dts/zephyr.dts).
+[`dts/board.dts`](dts/board.dts) includes the original
+[`dts/zephyr.dts`](dts/zephyr.dts) and selects the physical resources for
+ulmk 1.0. The build generates the linker banks and `ulmk/resources.h`.
+The last 256 bytes of AXI SRAM are reserved for the early probe marker.
+The root receives the full 8 MiB SDRAM block only when the FMC probe succeeds;
+`board_sdram_smoke` checks its descriptor before mapping the block.
 
 | Item | Value |
 |------|--------|

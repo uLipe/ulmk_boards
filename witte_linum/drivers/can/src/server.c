@@ -11,8 +11,8 @@
 #include "pinmux_internal.h"
 
 #define CAN_STACK_SIZE		2048u
-#define CAN_RAM_BASE		0x4000AC00u
-#define CAN_RAM_SIZE		0x2800u
+#define CAN_RAM_BASE		ULMK_DT_CAN_RAM_BASE
+#define CAN_RAM_SIZE		ULMK_DT_CAN_RAM_SIZE
 #define CAN_RAM_STRIDE_WORDS	32u
 #define CAN_NOTIF_MASK		(1u << CAN_NOTIF_IRQ)
 
