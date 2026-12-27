@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: MIT
+/dts-v1/;
+
+/* The uncached LMU alias is not a second block of free RAM. */
+/memreserve/ 0xb0000000 0x8000;
+
+/ {
+	compatible = "infineon,tc275-lite", "infineon,tc275";
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	/* Preserve the BSP's linker names: execution at A, load image at 8. */
+	flash@a0000000 {
+		ulmk,name = "KERNEL_FLASH";
+		reg = <0xa0000000 0x400000>;
+	};
+	flash@80000000 {
+		ulmk,name = "KERNEL_FLASH_NC";
+		reg = <0x80000000 0x400000>;
+	};
+	dspr@70000000 {
+		ulmk,name = "KERNEL_RAM";
+		reg = <0x70000000 0x1c000>;
+	};
+	/* Only the CSA, ISP and park stack reservation on each secondary. */
+	dspr@60000000 {
+		ulmk,name = "KERNEL_RAM_CPU1";
+		reg = <0x60000000 0x6000>;
+	};
+	dspr@50000000 {
+		ulmk,name = "KERNEL_RAM_CPU2";
+		reg = <0x50000000 0x6000>;
+	};
+	memory@90000000 {
+		device_type = "memory";
+		ulmk,name = "SHARED_RAM";
+		ulmk,id = <0>;
+		ulmk,kind = "ram";
+		reg = <0x90000000 0x8000>;
+	};
+	soc@f0000000 {
+		ulmk,name = "PERIPH";
+		reg = <0xf0000000 0x10000000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/* STM0: read-only clock, or IRQ stress in lieu of the tick. */
+		timer@f0000000 {
+			ulmk,name = "STM0";
+			ulmk,id = <21>;
+			ulmk,kind = "mmio";
+			ulmk,requires-probe;
+			reg = <0xf0000000 0x100>;
+		};
+		/* STM1 is available to the attach demo only on UP. */
+		timer@f0000100 {
+			ulmk,name = "STM1";
+			ulmk,id = <22>;
+			ulmk,kind = "mmio";
+			ulmk,requires-probe;
+			reg = <0xf0000100 0x100>;
+		};
+		timer@f0000200 { ulmk,name = "STM2"; reg = <0xf0000200 0x100>; };
+		/* SCU EICR0 through IGCR3; no watchdog, PLL or reset registers. */
+		eru@f0036210 {
+			ulmk,name = "SCU_ERU";
+			ulmk,id = <23>;
+			ulmk,kind = "mmio";
+			reg = <0xf0036210 0x30>;
+		};
+		interrupt-router@f0037000 { ulmk,name = "INT"; reg = <0xf0037000 0x1000>; };
+		src@f0038000 { ulmk,name = "SRC"; reg = <0xf0038000 0x2000>; };
+		cpu-control@f8830000 { ulmk,name = "CPU1"; reg = <0xf8830000 0x10000>; };
+		cpu-control@f8850000 { ulmk,name = "CPU2"; reg = <0xf8850000 0x10000>; };
+
+		serial@f0000600 {
+			ulmk,name = "ASCLIN0";
+			ulmk,id = <1>;
+			ulmk,kind = "mmio";
+			ulmk,requires-probe;
+			reg = <0xf0000600 0x100>;
+		};
+		can@f0018000 {
+			ulmk,name = "CAN";
+			ulmk,id = <2>;
+			ulmk,kind = "mmio";
+			ulmk,requires-probe;
+			reg = <0xf0018000 0x4000>;
+		};
+		adc@f0020000 {
+			ulmk,name = "VADC";
+			ulmk,id = <3>;
+			ulmk,kind = "mmio";
+			ulmk,requires-probe;
+			reg = <0xf0020000 0x4000>;
+		};
+		i2c@f00c0000 {
+			ulmk,name = "I2C0";
+			ulmk,id = <4>;
+			ulmk,kind = "mmio";
+			ulmk,requires-probe;
+			reg = <0xf00c0000 0x10000>;
+		};
+		timer@f0100000 {
+			ulmk,name = "GTM";
+			ulmk,id = <5>;
+			ulmk,kind = "mmio";
+			ulmk,requires-probe;
+			reg = <0xf0100000 0xa0000>;
+		};
+
+		/* Only ports supported by the kit's pinmux server. */
+		gpio@f003a000 {
+			ulmk,name = "P00"; ulmk,id = <6>; ulmk,kind = "mmio";
+			reg = <0xf003a000 0x100>;
+		};
+		gpio@f003a200 {
+			ulmk,name = "P02"; ulmk,id = <7>; ulmk,kind = "mmio";
+			reg = <0xf003a200 0x100>;
+		};
+		gpio@f003b000 {
+			ulmk,name = "P10"; ulmk,id = <8>; ulmk,kind = "mmio";
+			reg = <0xf003b000 0x100>;
+		};
+		gpio@f003b100 {
+			ulmk,name = "P11"; ulmk,id = <9>; ulmk,kind = "mmio";
+			reg = <0xf003b100 0x100>;
+		};
+		gpio@f003b200 {
+			ulmk,name = "P12"; ulmk,id = <10>; ulmk,kind = "mmio";
+			reg = <0xf003b200 0x100>;
+		};
+		gpio@f003b300 {
+			ulmk,name = "P13"; ulmk,id = <11>; ulmk,kind = "mmio";
+			reg = <0xf003b300 0x100>;
+		};
+		gpio@f003b400 {
+			ulmk,name = "P14"; ulmk,id = <12>; ulmk,kind = "mmio";
+			reg = <0xf003b400 0x100>;
+		};
+		gpio@f003b500 {
+			ulmk,name = "P15"; ulmk,id = <13>; ulmk,kind = "mmio";
+			reg = <0xf003b500 0x100>;
+		};
+		gpio@f003c000 {
+			ulmk,name = "P20"; ulmk,id = <14>; ulmk,kind = "mmio";
+			reg = <0xf003c000 0x100>;
+		};
+		gpio@f003c100 {
+			ulmk,name = "P21"; ulmk,id = <15>; ulmk,kind = "mmio";
+			reg = <0xf003c100 0x100>;
+		};
+		gpio@f003c200 {
+			ulmk,name = "P22"; ulmk,id = <16>; ulmk,kind = "mmio";
+			reg = <0xf003c200 0x100>;
+		};
+		gpio@f003c300 {
+			ulmk,name = "P23"; ulmk,id = <17>; ulmk,kind = "mmio";
+			reg = <0xf003c300 0x100>;
+		};
+		gpio@f003d200 {
+			ulmk,name = "P32"; ulmk,id = <18>; ulmk,kind = "mmio";
+			reg = <0xf003d200 0x100>;
+		};
+		gpio@f003d300 {
+			ulmk,name = "P33"; ulmk,id = <19>; ulmk,kind = "mmio";
+			reg = <0xf003d300 0x100>;
+		};
+		gpio@f003d400 {
+			ulmk,name = "P34"; ulmk,id = <20>; ulmk,kind = "mmio";
+			reg = <0xf003d400 0x100>;
+		};
+	};
+};

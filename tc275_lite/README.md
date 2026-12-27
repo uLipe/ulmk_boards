@@ -89,6 +89,18 @@ CPU1/CPU2 or from TC3xx (1.6.2) boards — past `0x7001C000` is reserved and
 raises Class 4.  QEMU `qemu_tc3xx` remains the 1.6.2 CI target; this BSP is
 the silicon 1.6.1 path.
 
+[`dts/board.dts`](dts/board.dts) supplies the linker banks and root inventory.
+The historical `KERNEL_FLASH_NC` name denotes the load alias at `0x80000000`;
+the BMHD and entry point keep their execution addresses at `0xA0000000` and
+`0xA0000020`. The 24 KiB reservations on CPU1 and CPU2 are kernel-only.
+`silicon_mem_grant` maps the 32 KiB LMU at `0x90000000` and checks both ends
+before testing anonymous grants. Its `0xB0000000` alias is not a second export.
+`silicon_cap_neg` checks that an ASCLIN0-only driver can read its own
+registers, cannot map or receive P00 by grant, and faults on a direct
+read of P00.OUT after a context switch. A second driver with the P00 ID
+reads from a granted mapping, then faults on the same read after revoke.
+That reader runs on CPU1 in SMP builds.
+
 ### Infineon iLLD (`deps/`)
 
 ```bash
