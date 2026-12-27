@@ -27,6 +27,14 @@
 		ulmk,name = "KERNEL_RAM_CPU1";
 		reg = <0x60000000 0x6000>;
 	};
+	/* Global DSPR1 address, above CPU1's CSA and stacks. */
+	memory@60008000 {
+		device_type = "memory";
+		ulmk,name = "USER_HEAP";
+		ulmk,id = <24>;
+		ulmk,kind = "tcm";
+		reg = <0x60008000 0x10000>;
+	};
 	dspr@50000000 {
 		ulmk,name = "KERNEL_RAM_CPU2";
 		reg = <0x50000000 0x6000>;
