@@ -31,12 +31,7 @@ void board_services_init(const ulmk_boot_info_t *info);
 /* ~5 Hz at fSTM = 100 MHz */
 #define ATTACH_PERIOD_STM	(ULMK_BOARD_FSTM_HZ / 5u)
 
-struct attach_ctx {
-	volatile uint32_t *stm;
-	volatile uint32_t hits;
-};
-
-static struct attach_ctx g_ctx __attribute__((section(".user_bss")));
+static volatile uint32_t g_hits __attribute__((section(".user_bss")));
 
 static inline volatile uint32_t *stm_reg(volatile uint32_t *base, uint32_t off)
 {
@@ -45,14 +40,15 @@ static inline volatile uint32_t *stm_reg(volatile uint32_t *base, uint32_t off)
 
 static bool stm1_attach_cb(void *data)
 {
-	struct attach_ctx *ctx = (struct attach_ctx *)data;
+	/* Supervisor callback: do not fetch a register pointer from user RAM. */
+	volatile uint32_t *stm = data;
 	uint32_t now;
 
-	*stm_reg(ctx->stm, STM_OFF_ISCR) = STM_ISCR_CMP0IRR;
-	now = *stm_reg(ctx->stm, STM_OFF_TIM0);
-	*stm_reg(ctx->stm, STM_OFF_CMP0) = now + ATTACH_PERIOD_STM;
-	*stm_reg(ctx->stm, STM_OFF_ISCR) = STM_ISCR_CMP0IRR;
-	ctx->hits++;
+	*stm_reg(stm, STM_OFF_ISCR) = STM_ISCR_CMP0IRR;
+	now = *stm_reg(stm, STM_OFF_TIM0);
+	*stm_reg(stm, STM_OFF_CMP0) = now + ATTACH_PERIOD_STM;
+	*stm_reg(stm, STM_OFF_ISCR) = STM_ISCR_CMP0IRR;
+	g_hits++;
 
 	/* Kernel acks SRC + signals attach notif → thread toggles LEDs. */
 	return true;
@@ -74,6 +70,7 @@ static void arm_stm1(volatile uint32_t *stm)
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
 	ulmk_notif_t n;
+	void *stm;
 	uint32_t bits;
 	int phase;
 	int rc;
@@ -93,14 +90,19 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	(void)board_leds_set(BOARD_LED_1, 1);
 	(void)board_leds_set(BOARD_LED_2, 0);
 
+	stm = ulmk_mem_map((void *)(uintptr_t)ULMK_DT_STM1_BASE,
+			   ULMK_DT_STM1_SIZE, ULMK_PERM_READ | ULMK_PERM_WRITE,
+			   ULMK_MMAP_PERIPH);
+	if (!stm) {
+		board_console_puts("irq_attach_blinky: STM1 unavailable (UP only)\n");
+		ulmk_thread_exit();
+	}
+	g_hits = 0u;
 	board_console_puts(
 		"irq_attach_blinky: STM1 attach → LED1/LED2 @ ~5 Hz\n");
 
-	g_ctx.stm = (volatile uint32_t *)(uintptr_t)ULMK_BOARD_STM1_BASE;
-	g_ctx.hits = 0u;
-
 	n = ulmk_irq_attach_hw(ULMK_BOARD_IRQ_STM1_ATTACH, stm1_attach_cb,
-			       &g_ctx, ULMK_BOARD_SRC_STM1_SR0);
+			       stm, ULMK_BOARD_SRC_STM1_SR0);
 	if (n == ULMK_NOTIF_INVALID ||
 	    ((int32_t)n < 0 && (int32_t)n >= -16)) {
 		if ((int)n == ULMK_ENOTSUP)
@@ -112,7 +114,7 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 		ulmk_thread_exit();
 	}
 
-	arm_stm1(g_ctx.stm);
+	arm_stm1(stm);
 	if (ulmk_irq_enable(ULMK_BOARD_IRQ_STM1_ATTACH) != ULMK_OK) {
 		board_console_puts("irq_attach_blinky: enable FAIL\n");
 		ulmk_thread_exit();
@@ -132,9 +134,9 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 		(void)board_leds_set(BOARD_LED_1, phase);
 		(void)board_leds_set(BOARD_LED_2, !phase);
 
-		if ((g_ctx.hits % 10u) == 0u)
+		if ((g_hits % 10u) == 0u)
 			board_console_printf(
 				"irq_attach_blinky: heartbeat hits=%u\n",
-				(unsigned)g_ctx.hits);
+				(unsigned)g_hits);
 	}
 }
