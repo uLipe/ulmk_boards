@@ -18,6 +18,23 @@ This BSP does **not** ship a `root_thread`.  Your application (or an ulmk
 component such as `hello_world`) provides `ulmk_root_thread()` and calls
 `board_services_init(info)` at startup.
 
+## AMP profiles and mandatory silicon checks
+
+Always run the full silicon suite before AMP-specific hardware checks.
+With sibling `ulmk` and `ulmk_apps`, the dev image and a TAS session
+dedicated to this kit, from this directory:
+
+```sh
+scripts/hil-silicon-regression.sh --list
+ULMK_HIL_SERIAL=/dev/ttyUSB1 scripts/hil-silicon-regression.sh
+```
+
+`--list` audits the inventory without flashing. The real run rebuilds and
+**replaces application PFlash** for every UP and SMP gate. Verify the UART
+first, or omit the variable for automatic selection of a single Lite Kit
+VCOM. Keep OpenOCD and the UART free. A failed case makes the whole command
+fail. The AMP gates exercise different images and do not replace this run.
+
 ### CPU0 context budget
 
 `memory.ld` reserves **272 CSAs (17 KiB)** on CPU0. With 256 frames,
