@@ -11,6 +11,7 @@
  */
 
 #include <stdint.h>
+#include <ulmk/board.h>
 
 #include "Ifx_Cfg.h"
 #include "Scu/Std/IfxScuWdt.h"
@@ -270,18 +271,22 @@ void ulmk_board_init_extra_periphs(void)
 	wait_clc_enabled((volatile uint32_t *)&MODULE_CAN.CLC.U);
 	wait_clc_enabled((volatile uint32_t *)&MODULE_GTM.CLC.U);
 
-	pw_cpu  = IfxScuWdt_getCpuWatchdogPasswordInline(&MODULE_SCU.WDTCPU[0]);
-	pw_sfty = IfxScuWdt_getSafetyWatchdogPasswordInline();
-	IfxScuWdt_clearCpuEndinitInline(&MODULE_SCU.WDTCPU[0], pw_cpu);
-	IfxScuWdt_clearSafetyEndinitInline(pw_sfty);
-	MODULE_CAN.MCR.B.CLKSEL = 0u;
-	MODULE_CAN.MCR.B.CLKSEL = 1u;
-	MODULE_CAN.FDR.B.STEP = 1023u;
-	MODULE_CAN.FDR.B.DM = 1u;
-	IfxScuWdt_setSafetyEndinitInline(pw_sfty);
-	IfxScuWdt_setCpuEndinitInline(&MODULE_SCU.WDTCPU[0], pw_cpu);
+	if (!MODULE_CAN.CLC.B.DISS) {
+		pw_cpu = IfxScuWdt_getCpuWatchdogPasswordInline(&MODULE_SCU.WDTCPU[0]);
+		pw_sfty = IfxScuWdt_getSafetyWatchdogPasswordInline();
+		IfxScuWdt_clearCpuEndinitInline(&MODULE_SCU.WDTCPU[0], pw_cpu);
+		IfxScuWdt_clearSafetyEndinitInline(pw_sfty);
+		MODULE_CAN.MCR.B.CLKSEL = 0u;
+		MODULE_CAN.MCR.B.CLKSEL = 1u;
+		MODULE_CAN.FDR.B.STEP = 1023u;
+		MODULE_CAN.FDR.B.DM = 1u;
+		IfxScuWdt_setSafetyEndinitInline(pw_sfty);
+		IfxScuWdt_setCpuEndinitInline(&MODULE_SCU.WDTCPU[0], pw_cpu);
+	}
 
-	ulmk_board_i2c0_hw_init();
+	if (!MODULE_I2C0.CLC.B.DISS) {
+		ulmk_board_i2c0_hw_init();
+	}
 }
 
 /*
@@ -293,17 +298,24 @@ void ulmk_board_i2c0_hw_init(void)
 {
 	uint16_t pw_cpu;
 	uint16_t pw_sfty;
+	uint32_t spins;
 
 	pw_cpu  = IfxScuWdt_getCpuWatchdogPasswordInline(&MODULE_SCU.WDTCPU[0]);
 	pw_sfty = IfxScuWdt_getSafetyWatchdogPasswordInline();
 	IfxScuWdt_clearCpuEndinitInline(&MODULE_SCU.WDTCPU[0], pw_cpu);
 	IfxScuWdt_clearSafetyEndinitInline(pw_sfty);
 	MODULE_I2C0.CLC1.B.RMC = 1u;
-	while (MODULE_I2C0.CLC1.B.RMC != 1u)
-		;
+	for (spins = 0u; MODULE_I2C0.CLC1.B.RMC != 1u; spins++) {
+		if (spins >= 10000u) {
+			goto lock;
+		}
+	}
 	MODULE_I2C0.CLC1.B.DISR = 0u;
-	while (MODULE_I2C0.CLC1.B.DISS == 1u)
-		;
+	for (spins = 0u; MODULE_I2C0.CLC1.B.DISS; spins++) {
+		if (spins >= 10000u) {
+			goto lock;
+		}
+	}
 	__asm__ volatile("dsync" ::: "memory");
 	MODULE_I2C0.ERRIRQSM.U = 0u;
 	MODULE_I2C0.PIRQSM.U = 0u;
@@ -321,8 +333,41 @@ void ulmk_board_i2c0_hw_init(void)
 	 * standalone reset before OpenOCD's reset-end WDT poke.
 	 */
 	MODULE_I2C0.GPCTL.U = ULMK_BOARD_I2C0_PISEL;
+lock:
 	IfxScuWdt_setSafetyEndinitInline(pw_sfty);
 	IfxScuWdt_setCpuEndinitInline(&MODULE_SCU.WDTCPU[0], pw_cpu);
+}
+
+/* Called after .bss clearing: sample hardware, not pre-relocation globals. */
+uint64_t ulmk_board_ready_resources(void)
+{
+	uint64_t ready = 0u;
+
+	if (!MODULE_ASCLIN0.CLC.B.DISS) {
+		ready |= ULMK_BOARD_RESOURCE(ASCLIN0);
+	}
+	if (!MODULE_STM0.CLC.B.DISS) {
+		ready |= ULMK_BOARD_RESOURCE(STM0);
+	}
+#if !ULMK_CONFIG_ENABLE_SMP
+	if (!MODULE_STM1.CLC.B.DISS) {
+		ready |= ULMK_BOARD_RESOURCE(STM1);
+	}
+#endif
+	if (!MODULE_CAN.CLC.B.DISS && MODULE_CAN.MCR.B.CLKSEL == 1u) {
+		ready |= ULMK_BOARD_RESOURCE(CAN);
+	}
+	if (!MODULE_I2C0.CLC.B.DISS && !MODULE_I2C0.CLC1.B.DISS &&
+	    MODULE_I2C0.CLC1.B.RMC == 1u && MODULE_I2C0.FDIVCFG.B.DEC == 499u) {
+		ready |= ULMK_BOARD_RESOURCE(I2C0);
+	}
+	if (!MODULE_VADC.CLC.B.DISS) {
+		ready |= ULMK_BOARD_RESOURCE(VADC);
+	}
+	if (!MODULE_GTM.CLC.B.DISS) {
+		ready |= ULMK_BOARD_RESOURCE(GTM);
+	}
+	return ready;
 }
 
 void ulmk_board_init(void)

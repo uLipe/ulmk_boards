@@ -25,8 +25,8 @@
 #define GPIO_EVT_BOTH		3u
 
 /*
- * gpio_init — start GPIO IPC + ERU IRQ servers for controller @p n.
- * Requires pinmux_init() first (PORTs mapped once there).
+ * gpio_init — start the GPIO IPC + ERU IRQ server for controller @p n.
+ * Requires pinmux_init() first (PORTs belong to pinmux).
  */
 ulmk_tid_t gpio_init(uint8_t n);
 

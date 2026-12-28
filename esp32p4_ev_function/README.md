@@ -1,191 +1,150 @@
-# ESP32-P4 Function EV Board
+# ESP32-P4 Function EV Board: from the console to the panel
 
-BSP `esp32p4_ev_function` — dual-core (UP by default; `--enable-smp` for
-CPU1). Boot: ROM → IDF bootloader @ `0x2000` → partition @ `0x8000` → ulmk
-app @ `0x10000`. Toolchain: `riscv32-esp-elf` from ESP-IDF (`ESP_IDF_PATH` /
-`IDF_PATH`). Drivers use HAL/LL/SOC headers + ROM PROVIDE — **no** `libidf` /
-FreeRTOS link. Host build (`UL_BOARD_HOST_BUILD=1`); not in the QEMU container.
+[![Leia esta documentação em Português (Brasil)](../docs/assets/icons/pt-BR.svg)](README.pt-BR.md)
 
-| Item | Value |
-|------|--------|
-| SoC | ESP32-P4 rev1 (RV32IMAFC, CLIC + INTMTX) |
-| Flash XIP | `0x40000020` (app image; userspace + LVGL) |
-| KERNEL_IRAM | `0x4FF20000` — 51 KiB below ROM hole; startup/trap/kernel text |
-| KERNEL_RAM | `0x4FF40000` — data/BSS/stacks/pool (skips ROM SPI pointers) |
-| PSRAM | `0x48000000` AXI — 8 MiB; DQS timing tune @ 200 MHz DTR |
-| CPU | 400 MHz (`board_cpu_clk_set_400m`) |
-| Console | UART bridge (often `/dev/ttyUSB1`) @ 115200 — not the JTAG ACM |
-| Debug | Built-in USB Serial/JTAG (`lsusb` → `303a:1001`); OpenOCD `scripts/openocd-p4.sh` |
-| Backlight / status | GPIO26 — LEDC ch0 (custom; stock EV uses GPIO23) |
-| LCD reset | GPIO27 (custom jumper) |
-| Display | EK79007: VPG bring-up then **DW_GDMA→DPI** PSRAM RGB565 (1024×600) |
-| Touch | GT911 on I2C0 |
-| PMP | 16 slots; unlocked roles remapped around locked boot entries; TOR user RAM |
-| IRQ | `ULMK_ARCH_HAVE_CLIC=1`, MTVT vectored, ≤32 CPU IRQs |
-| HIL | `esptool` + serial capture (host + `source $IDF_PATH/export.sh`) |
+Start with the serial bridge. You can see the application change the
+backlight signal every 100 ms even if the display is not connected. Then
+check external memory before asking it to feed the panel.
 
-## Prerequisites
+## Prepare the host and identify the connectors
+
+Keep `ulmk`, `ulmk_boards` and `ulmk_apps` side by side. Run these Bash
+commands in **`ulmk/`** on the host. Install CMake, Ninja and an ESP-IDF
+environment for ESP32-P4 with `riscv32-esp-elf` (prefer GCC 14 or newer),
+esptool and pySerial. Adjust the path and port:
 
 ```bash
-export IDF_PATH=/home/ulipe/fun/esp-idf
-export ESP_IDF_PATH=$IDF_PATH
+export IDF_PATH="$HOME/esp/esp-idf"
+export ESP_IDF_PATH="$IDF_PATH"
 source "$IDF_PATH/export.sh"
-```
-
-Prebuilt bootloader + partition table: `scripts/prebuilt/`
-(bootloader flash size 16 MB; factory app partition 3 MiB — see
-`scripts/partitions.csv`).
-
-LVGL for `lvgl_benchmark` lives in the sibling apps tree (not this BSP):
-
-```bash
-cd ../ulmk_apps && git submodule update --init deps/lvgl
-```
-
-`display_dm` / `touch_dm` register `/dev/disp0` and `/dev/input0` via
-`board_devices` for the portable apps.
-## Build / flash
-
-```bash
 BOARD=../ulmk_boards/esp32p4_ev_function
-ELF=/home/ulipe/fun/build/ulipe-riscv-esp32p4_ev_function/ulmk
-
-python3 tools/dev.py build --board $BOARD --clean --no-components \
-  --component hello_world
-
-export ULMK_HIL_SERIAL=/dev/ttyUSB1
-$BOARD/scripts/flash.sh $ELF
-$BOARD/scripts/monitor.sh
-```
-
-## OpenOCD / JTAG (built-in)
-
-Function EV has several Type-C ports — **only USB Serial/JTAG** is OpenOCD:
-
-| Port (silk) | Role |
-|-------------|------|
-| **USB Serial/JTAG** | Built-in JTAG (`303a:1001`) + optional `/dev/ttyACM*` | ← use this |
-| USB 2.0 / “USB Device” | OTG HS gadget — **not** JTAG |
-| USB Full-speed | FS OTG / power |
-
-```bash
-lsusb | grep -i 303a          # must see Espressif before OpenOCD works
-$BOARD/scripts/openocd-p4.sh  # -f board/esp32p4-builtin.cfg
-# GDB (another terminal):
-riscv32-esp-elf-gdb $ELF -ex 'target remote :3333'
-```
-
-## HIL
-
-```bash
+ELF=../build/ulipe-riscv-esp32p4_ev_function/ulmk
 CAP=$BOARD/scripts/hil-serial-capture.sh
 export ULMK_HIL_SERIAL=/dev/ttyUSB1
-
-$CAP $ELF 'hello from userspace' 15
-$CAP $ELF 'blinky LED off' 15
-$CAP $ELF 'pwm duty=' 15
-$CAP $ELF 'ch0=' 15
-$CAP $ELF 'display banner on' 20
-$CAP $ELF 'dsi fb stream' 15
-$CAP $ELF 'SPI: PASS both instances' 15
-$CAP $ELF 'tx id=.*rx id=' 15
-$CAP $ELF 'touch waiting|gt911|display touch' 15
-$CAP $ELF 'psram axi ok' 15
-$CAP $ELF 'PMP_NEG: PASS' 15
-$CAP $ELF 'GDMA_AXI: PASS' 15
-
-# LVGL v9.5 DIRECT dual-FB benchmark (splash + scenes; needs PSRAM)
-# Component lives in ulmk_apps; board supplies display_dm / touch_dm.
-python3 tools/dev.py build --board $BOARD --clean --no-components \
-  --component lvgl_benchmark
-$CAP $ELF 'lvgl bench DONE scenes=' 220
+export ULMK_HIL_CONSOLE="$ULMK_HIL_SERIAL"
 ```
 
-Board components: `hello_world`, `board_blinky`, `board_pwm_backlight`,
-`board_adc_scan`, `board_spi_loopback`, `board_can_loopback`, `board_pmp_neg`,
-`board_gdma_axi_memcpy`, `board_dma_memcpy`, `smp_affinity_console`,
-`smp_display_touch`, `smp_spi_can`.
+| Connection | Use |
+|---|---|
+| UART bridge, often `/dev/ttyUSB1` | Flash at 460800 baud; read UART0 at 115200 |
+| USB Serial/JTAG, `303a:1001` | Built-in debugger, sometimes also `/dev/ttyACM*` |
+| USB 2.0 “USB Device” / USB Full-speed | High-speed OTG / full-speed OTG and power, not JTAG |
+| J1 GPIO26 / GPIO27 | Custom backlight and LCD reset jumpers. Stock backlight wiring uses GPIO23. |
 
-Apps (sibling `ulmk_apps`): `display_hello`, `display_touch`, `lvgl_benchmark`,
-`silicon_*` (incl. `silicon_device_manager` — `scripts/hil-silicon-device-manager.sh`).
+[board.cmake](board.cmake) requests a native build (`UL_BOARD_HOST_BUILD=1`),
+`rv32imafc` / `ilp32f`, a 16 KiB root stack, ESP-IDF SOC/HAL headers
+including `register/hw_ver3`, and generated ROM linker includes. It uses
+[peripheral symbols](periph_syms.ld) and ROM `PROVIDE` definitions, not
+`libidf` or FreeRTOS. Check the IDF tree first if a register header is missing.
 
-## Chip layer (Layer 3)
-
-`generate_ld.py` picks up these optional fragments from this directory:
-
-| Fragment | Purpose |
-|--------|--------|
-| `memory.ld` | `KERNEL_IRAM` / `KERNEL_RAM` split around the rev1 ROM hole |
-| `vectors.ld.in`, `kernel_text.ld.in` | startup, traps and kernel text in `KERNEL_IRAM` (the bootloader loads that segment before entry) |
-| `kernel_data.ld.in` | flash LMA alignment for `.data` |
-
-Arch knobs live in `board_config.h`: `ULMK_ARCH_HAVE_CLIC=1`,
-`ULMK_ARCH_CLIC_VECTORED=1`, no CLINT and no PLIC, `ULMK_ARCH_PMP_NUM=16` with
-`ULMK_ARCH_PMP_PRESERVE_BOOT=1`. Tick is SYSTIMER → INTMTX → CLIC IRQ 16.
-
-## SMP
-
-`ULMK_ARCH_NUM_CPU=2`. With `--enable-smp` the arch calls
-`ulmk_board_cpu_start()` (unstall + core1 clock + `ets_set_appcpu_boot_addr`)
-and soft-IPIs via `HP_SYSTEM_CPU_INT_FROM_CPU_*` → INTMTX → CLIC IRQ 15.
-QEMU RISC-V keeps the CLINT MSIP path; this board never uses CLINT.
+## Build and flash one image
 
 ```bash
-python3 tools/dev.py build --board ../ulmk_boards/esp32p4_ev_function \
-	--clean --enable-smp --no-components --component silicon_smp_smoke
-bash ../ulmk_boards/esp32p4_ev_function/scripts/hil-silicon-smp-smoke.sh \
-	$BUILD_DIR/ulmk
-# expect: SILICON_SMP_SMOKE: PASS
-
-python3 tools/dev.py build --board ../ulmk_boards/esp32p4_ev_function \
-	--clean --enable-smp --no-components --component silicon_e2e
-bash ../ulmk_boards/esp32p4_ev_function/scripts/hil-silicon-e2e.sh $BUILD_DIR/ulmk
-
-python3 tools/dev.py build --board ../ulmk_boards/esp32p4_ev_function \
-	--clean --enable-smp --no-components --component smp_affinity_console
-# expect: hello on CPU0 / hello on CPU1
-
-python3 tools/dev.py build --board ../ulmk_boards/esp32p4_ev_function \
-	--clean --enable-smp --no-components --component smp_spi_can
-# expect: spi on CPU0 + SPI2: PASS; can on CPU1 + tx id=0x100
+build_p4() {
+    local component=$1
+    shift
+    python3 tools/dev.py build --board "$BOARD" --clean --no-components \
+        --component "$component" "$@"
+}
+build_p4 board_blinky
 ```
 
-## Drivers
+Stop if the build fails. [flash.sh](scripts/flash.sh) uses `elf2image`
+with segments, DIO, 80 MHz and 16 MB flash. **It replaces the bootloader
+at `0x2000`, partition table at `0x8000` and app at `0x10000`.** Confirm
+the target and save any needed firmware first. The [factory partition](scripts/partitions.csv)
+is 3 MiB; changing the CSV does not rebuild the [prebuilt images](scripts/prebuilt/).
 
-| Driver | Notes |
-|--------|--------|
-| `pinmux` | Owns IOMUX + GPIO matrix; other drivers call `pinmux_apply` |
-| `gpio` | Level get/set via pinmux-configured pads |
-| `pwm` | LEDC MMIO (XTAL), backlight GPIO26 via pinmux |
-| `adc` | ADC-Digi continuous over AHB-PDMA; REGI2C biases the SAR front-end |
-| `uart` | UART1 server (USJ console unchanged) |
-| `i2c` / `touch` | I2C0 HW (P4 RSTART=6) + GT911 |
-| `spi` | Multi-instance **GPSPI2/3** full-duplex over independent GDMA-AXI pairs |
-| `dma` | AHB-PDMA, per-channel: memcpy plus peripheral RX (arm/wait) |
-| `gdma_axi` | AXI-PDMA: memcpy plus independent GPSPI2/3 RX/TX pairs |
-| `can` | TWAI0 self-test loopback (`tx id=` + `rx id=`) |
-| `display` / `dsi` | EK79007 → `dsi_fb_start`; attach rearm always acks; `display_present` waits next frame |
-| `display_dm` / `touch_dm` | Device-manager adapters → `/dev/disp0`, `/dev/input0` |
-| `lvgl_benchmark` | (in `ulmk_apps`) LVGL 9.5 DIRECT dual-FB in PSRAM; SW render `-Ofast`; GT911 indev |
+```bash
+"$BOARD/scripts/flash.sh" "$ELF" && "$BOARD/scripts/monitor.sh"
+```
 
-## Notes
+Look for `blinky LED on` and `blinky LED off`. The [monitor](scripts/monitor.sh)
+uses `ULMK_HIL_SERIAL`. For separate flash and console ports, set
+`ULMK_HIL_CONSOLE` for automated capture and monitor that port with
+`python3 -m serial.tools.miniterm "$ULMK_HIL_CONSOLE" 115200`.
 
-- D-cache maintenance must pick the level from the address: HP SRAM is cached
-  in L1 but never reaches L2, and giving the L2 sync engine an internal address
-  wedges it. The core that next touches the cache path then stalls dead
-  mid-instruction — no trap, no IPI response, `mepc` frozen on whatever last
-  retired — while the other core keeps running. Two peripherals doing
-  concurrent DMA hit this within seconds. See `sync_map_for()`.
-- Do not mix the uncached alias with `board_dcache_*` on the same buffer: the
-  writeback puts a stale line back over what the alias just stored.
-- CLIC: save/restore `mcause` + drop `mintstatus` before preempting from tick.
-- MSPI is exclusive to PSRAM/flash — do not use GPSPI for those.
-- SPI GPSPI2: `trans_done` is bit 12 (not bit 0); soft loopback needs MOSI `IE`.
-- PSRAM: pad drive=2 on all pins; DQS phase/delayline tune (IDF path) then AXI
-  refine; HIL expects `psram tune ok` and `psram axi ok`.
-- Rev1 HP SRAM has a ROM hole (`0x4FF2CBD0`..`0x4FF40000`) holding
-  `rom_spiflash_legacy_*` — do not place `.bss` there.
-- Kernel/trap live in `KERNEL_IRAM` (bootloader loads the SRAM segment);
-  userspace stays XIP through L1/L2.
-- LVGL heap at `0x48268000` (5 MiB) after dual FBs + 64 KiB guard.
-- PMP: unlocked slot map + TOR user RAM; locked boot slots 0–2/15 preserved.
+## Repeat a hardware check
+
+Close the monitor. The [capture script](scripts/hil-serial-capture.sh)
+flashes first, clears the input buffer and waits up to the specified
+seconds for a Python regular expression. Rebuild before changing demos:
+
+```bash
+build_p4 board_spi_loopback && "$CAP" "$ELF" 'SPI: PASS both instances' 15
+build_p4 board_can_loopback && "$CAP" "$ELF" 'rx id=0x100 len=8 PASS' 15
+```
+
+| Other [components](components/) for `build_p4` | Look for |
+|---|---|
+| `hello_world` (kernel) | `hello from userspace` |
+| `board_blinky` / `board_pwm_backlight` | `blinky LED off` / `pwm duty=` |
+| `board_adc_scan` | `ch0=` through `ch3=` |
+| `board_dma_memcpy` / `board_gdma_axi_memcpy` | `DMA: PASS` / `GDMA_AXI: PASS` |
+| `board_pmp_neg` | `PMP_NEG: PASS` for the specific probes, not a general isolation guarantee |
+
+## Bring up the display
+
+[Board services](board_services.c) attempt PSRAM initialization even in
+`board_blinky`. Look for `psram tune ok` and `psram axi ok` after reset.
+With the panel connected, [device registration](board_devices.c) exposes
+`/dev/disp0` and `/dev/input0`. Check the blue frame and `dsi fb stream`,
+then touch the panel during the second run. LVGL 9.5 uses the **apps**
+submodule and two framebuffers in DIRECT mode.
+
+```bash
+build_p4 display_hello && "$CAP" "$ELF" 'display_hello: PASS' 20
+build_p4 display_touch && "$CAP" "$ELF" 'press' 20
+git -C ../ulmk_apps submodule update --init deps/lvgl
+build_p4 lvgl_benchmark && "$CAP" "$ELF" 'lvgl bench DONE scenes=' 220
+```
+
+## Enable the second core
+
+Single-core is the default. [CPU startup](board_smp.c) releases CPU1 and
+sets its boot address via `ets_set_appcpu_boot_addr`. Soft interrupts use
+HP_SYSTEM and the interrupt matrix, not CLINT. Rebuild for each mode:
+
+```bash
+build_p4 silicon_smp_smoke --enable-smp &&
+    "$BOARD/scripts/hil-silicon-smp-smoke.sh" "$ELF"
+build_p4 silicon_e2e --enable-smp &&
+    "$BOARD/scripts/hil-silicon-e2e.sh" "$ELF"
+build_p4 smp_affinity_console --enable-smp &&
+    "$CAP" "$ELF" '(?s)beat on CPU0.*beat on CPU1' 15
+```
+
+Expect `SILICON_SMP_SMOKE: PASS`, `SILICON_E2E: PASS` and recurring
+[beats from both CPUs](components/smp_affinity_console/src/root_thread.c).
+With the same flag, `smp_spi_can` reports SPI2 and ID `0x100`
+smoke checks before starting SPI on CPU0 and CAN on CPU1. `smp_display_touch`
+registers the display on CPU0 and starts an input reader on CPU1.
+The other [silicon wrappers](scripts/) cover `silicon_unit` and
+`silicon_device_manager`; pass each its matching ELF.
+
+## Debug and recover
+
+If esptool cannot synchronize, release the serial port, verify the bridge
+and retry with `ULMK_HIL_FLASH_BAUD=115200`. If automatic reset fails,
+hold BOOT while tapping RESET, release BOOT and retry the flash. Return
+to `board_blinky` before debugging the panel. If a one-time line is
+missing, reset with a monitor already open.
+
+For debugging use **USB Serial/JTAG**. [openocd-p4.sh](scripts/openocd-p4.sh)
+looks for Espressif OpenOCD and the built-in P4 configuration; override
+`OPENOCD` with the executable path if needed.
+
+```bash
+lsusb -d 303a:1001
+"$BOARD/scripts/openocd-p4.sh"
+```
+
+In a second ESP-IDF shell in `ulmk/`:
+
+```bash
+riscv32-esp-elf-gdb ../build/ulipe-riscv-esp32p4_ev_function/ulmk \
+    -ex 'target remote :3333'
+```
+
+Next: [Drivers, memory and interrupt routing](drivers/README.md) ·
+[All boards](../README.md).

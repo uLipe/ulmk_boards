@@ -15,8 +15,12 @@
  * refresh 1562; power-up 100 us; 8 auto-refresh.
  */
 
+#include <ulmk/board.h>
 #include "board_ll.h"
 #include "board_config.h"
+
+#define SDRAM_MARK_OK	0x53444F4Bu	/* SDOK */
+#define SDRAM_MARK_FAIL	0x53444641u	/* SDFA */
 
 /* FMC SDRAM bank0 — NuttX linum-stm32h753bi proven values (IS42S16400). */
 #define SDRAM_SDCR0							\
@@ -325,11 +329,11 @@ void ulmk_board_init(void)
 
 	/*
 	 * Privileged SDRAM probe with barriers (store-buffer safe).
-	 * Result in fixed AXI marker for J-Link / board_sdram_ready().
+	 * The reserved AXI marker survives BSS clearing and is visible to J-Link.
 	 */
 	{
-		volatile uint32_t *s = (volatile uint32_t *)0xC0000000u;
-		volatile uint32_t *mark = (volatile uint32_t *)0x2407FF00u;
+		volatile uint32_t *s = (volatile uint32_t *)ULMK_BOARD_SDRAM_BASE;
+		volatile uint32_t *mark = (volatile uint32_t *)ULMK_DT_SDRAM_MARK_BASE;
 		uint32_t v0;
 		uint32_t v1;
 
@@ -343,7 +347,14 @@ void ulmk_board_init(void)
 		v1 = s[1];
 		__asm__ volatile("dsb" ::: "memory");
 		*mark = (v0 == 0xA5A55A5Au && v1 == 0x5A5AA5A5u) ?
-			0x53444F4Bu : 0x53444641u; /* "SDOK" / "SDFA" */
+			SDRAM_MARK_OK : SDRAM_MARK_FAIL;
 		(void)*mark;
 	}
+}
+
+uint64_t ulmk_board_ready_resources(void)
+{
+	const volatile uint32_t *mark = (const volatile uint32_t *)ULMK_DT_SDRAM_MARK_BASE;
+
+	return *mark == SDRAM_MARK_OK ? UINT64_C(1) << ULMK_RESOURCE_ID_SDRAM : 0u;
 }

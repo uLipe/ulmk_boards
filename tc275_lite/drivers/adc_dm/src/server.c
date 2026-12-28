@@ -125,7 +125,8 @@ ulmk_tid_t adc_dm_init(uint8_t mod)
 	attr.arg = &g_ctx;
 	attr.priority = 2u;
 	attr.stack_size = ADC_DM_STACK;
-	attr.privilege = ULMK_PRIV_DRIVER;
+	attr.privilege = ULMK_PRIV_USER;
+	attr.caps = ULMK_CAP_NONE;
 	g_tid = ulmk_thread_create(&attr);
 	if (g_tid == ULMK_TID_INVALID) {
 		ulmk_ep_destroy(g_ep);

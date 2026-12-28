@@ -107,6 +107,7 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	attr.priority   = 4u;
 	attr.stack_size = WORKER_STACK;
 	attr.privilege  = ULMK_PRIV_USER;
+	attr.caps       = ULMK_CAP_NONE;
 	tid = ulmk_thread_create(&attr);
 	if (tid == ULMK_TID_INVALID) {
 		board_console_puts("probe worker failed\r\n");

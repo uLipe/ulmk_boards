@@ -9,31 +9,28 @@
 #include "board_sdram.h"
 #include "board_config.h"
 
-#define SDRAM_SMOKE_MAP_SIZE	(64u * 1024u)
-#define SDRAM_MARK_ADDR		0x2407FF00u
-#define SDRAM_MARK_OK		0x53444F4Bu
-
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
+	const ulmk_boot_resource_t *ram;
 	void *map;
-	volatile uint32_t *mark = (volatile uint32_t *)SDRAM_MARK_ADDR;
 	int ok;
 
+	ram = ulmk_boot_resource(info, ULMK_RESOURCE_ID_SDRAM);
 	board_services_init(info);
 
 	board_console_puts("\r\n");
 	board_console_puts("ulmk: Witte-Linum SDRAM smoke\r\n");
 
-	if (*mark != SDRAM_MARK_OK) {
+	if (!ram || ram->kind != ULMK_RESOURCE_SDRAM ||
+	    ram->base != ULMK_BOARD_SDRAM_BASE || ram->size != ULMK_BOARD_SDRAM_SIZE) {
 		board_console_puts("SDRAM: FAIL (early probe)\r\n");
 		ulmk_thread_exit();
 	}
 
-	map = ulmk_mem_map((void *)(uintptr_t)ULMK_BOARD_SDRAM_BASE,
-			   SDRAM_SMOKE_MAP_SIZE,
+	map = ulmk_mem_map((void *)ram->base, ram->size,
 			   ULMK_PERM_READ | ULMK_PERM_WRITE,
 			   ULMK_MMAP_SHARED);
-	if (map == NULL) {
+	if ((uintptr_t)map != ram->base) {
 		board_console_puts("SDRAM: FAIL (mmap)\r\n");
 		ulmk_thread_exit();
 	}

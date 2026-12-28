@@ -2,13 +2,15 @@
 /*
  * witte_linum/board_config.h — Witte Technology Linum (STM32H753ZI).
  *
- * DTS reference: dts/zephyr.dts (Zephyr linum_dev, not parsed by the build).
+ * Physical resources: dts/board.dts over the Zephyr linum_dev tree.
  *   HSE 25 MHz → SYSCLK 480 MHz; console USART1 @ PB14/PB15 @ 921600;
  *   status LED green = GPIOG2 (active-low).
  */
 
 #ifndef ULMK_BOARD_CONFIG_H
 #define ULMK_BOARD_CONFIG_H
+
+#include <ulmk/resources.h>
 
 #ifndef ULMK_ARCH_NUM_CPU
 #define ULMK_ARCH_NUM_CPU		1
@@ -70,8 +72,8 @@
 
 /* ── USART1 console (PB14 TX / PB15 RX, AF4) ─────────────────────────── */
 
-#define ULMK_BOARD_USART1_BASE		0x40011000u
-#define ULMK_BOARD_USART1_MAP_SIZE	0x400u
+#define ULMK_BOARD_USART1_BASE		ULMK_DT_USART1_BASE
+#define ULMK_BOARD_USART1_MAP_SIZE	ULMK_DT_USART1_SIZE
 #define BOARD_CONSOLE_UART_BASE		ULMK_BOARD_USART1_BASE
 #define BOARD_CONSOLE_UART_MAP_SIZE	ULMK_BOARD_USART1_MAP_SIZE
 #define ULMK_BOARD_CONSOLE_BAUD		921600u
@@ -92,10 +94,10 @@
 
 /* ── GPIO / RCC bases (AHB4) ─────────────────────────────────────────── */
 
-#define ULMK_BOARD_GPIOA_BASE		0x58020000u
+#define ULMK_BOARD_GPIOA_BASE		ULMK_DT_GPIO_BASE
 #define ULMK_BOARD_GPIO_STRIDE		0x400u
-#define ULMK_BOARD_RCC_BASE		0x58024400u
-#define ULMK_BOARD_RCC_MAP_SIZE		0x400u
+#define ULMK_BOARD_RCC_BASE		ULMK_DT_RCC_BASE
+#define ULMK_BOARD_RCC_MAP_SIZE		ULMK_DT_RCC_SIZE
 
 /* Generic MMIO window for ULMK_MMAP_PERIPH tests. */
 #define ULMK_BOARD_PERIPH_BASE		ULMK_BOARD_USART1_BASE
@@ -107,8 +109,8 @@
  * SRPN slot must differ from the kernel SysTick path (not a BIV SRPN on ARM —
  * ulmk_irq_bind_hw uses ULMK_BOARD_NVIC_SRC encoding).
  */
-#define ULMK_BOARD_HIL_TIMER_BASE	0x40000000u	/* TIM2 */
-#define ULMK_BOARD_HIL_TIMER_SIZE	0x400u
+#define ULMK_BOARD_HIL_TIMER_BASE	ULMK_DT_TIM2_BASE
+#define ULMK_BOARD_HIL_TIMER_SIZE	ULMK_DT_TIM2_SIZE
 #define ULMK_BOARD_IRQ_HIL_TIMER	10u		/* kernel IRQ slot */
 #define ULMK_BOARD_NVIC_TIM2		28u		/* TIM2_IRQn */
 #define ULMK_BOARD_SRC_HIL_TIMER \
@@ -121,8 +123,8 @@
 
 /* ── External SDRAM (FMC bank1 @ 0xC0000000, 8 MiB) ─────────────────── */
 
-#define ULMK_BOARD_SDRAM_BASE		0xC0000000u
-#define ULMK_BOARD_SDRAM_SIZE		(8u * 1024u * 1024u)
+#define ULMK_BOARD_SDRAM_BASE		ULMK_DT_SDRAM_BASE
+#define ULMK_BOARD_SDRAM_SIZE		ULMK_DT_SDRAM_SIZE
 
 /* ── PWM ─────────────────────────────────────────────────────────────── */
 
@@ -134,9 +136,9 @@
 /* ── FDCAN ───────────────────────────────────────────────────────────── */
 
 #define ULMK_BOARD_CAN_MAX		2u
-#define ULMK_BOARD_FDCAN1_BASE		0x4000A000u
-#define ULMK_BOARD_FDCAN2_BASE		0x4000A400u
-#define ULMK_BOARD_FDCAN_MAP_SIZE	0x400u
+#define ULMK_BOARD_FDCAN1_BASE		ULMK_DT_FDCAN1_BASE
+#define ULMK_BOARD_FDCAN2_BASE		ULMK_DT_FDCAN2_BASE
+#define ULMK_BOARD_FDCAN_MAP_SIZE	ULMK_DT_FDCAN1_SIZE
 #define ULMK_BOARD_CAN_STD1_PORT	8u	/* GPIOI */
 #define ULMK_BOARD_CAN_STD1_PIN		2u
 #define ULMK_BOARD_CAN_STD2_PORT	4u	/* GPIOE */
@@ -150,15 +152,16 @@
 
 #define ULMK_BOARD_ADC_MAX		1u
 #define ULMK_BOARD_ADC_CH_MAX		10u
-#define ULMK_BOARD_ADC1_BASE		0x40022000u
-#define ULMK_BOARD_ADC_MAP_SIZE		0x400u
+#define ULMK_BOARD_ADC1_BASE		ULMK_DT_ADC1_BASE
+#define ULMK_BOARD_ADC_MAP_SIZE		ULMK_DT_ADC1_SIZE
 #define ULMK_BOARD_NVIC_ADC		18u	/* ADC_IRQn */
 #define ULMK_BOARD_IRQ_ADC		14u
 
 /* ── DMA1 + DMAMUX (owned by drivers/dma; slots 0..2) ───────────────── */
-#define ULMK_BOARD_DMA1_BASE		0x40020000u
-#define ULMK_BOARD_DMA1_MAP_SIZE	0x800u
-#define ULMK_BOARD_DMA1_FULL_MAP_SIZE	0xC00u	/* DMA1 + DMAMUX */
+#define ULMK_BOARD_DMA1_BASE		ULMK_DT_DMA1_BASE
+#define ULMK_BOARD_DMA1_MAP_SIZE	ULMK_DT_DMA1_SIZE
+#define ULMK_BOARD_DMA1_FULL_MAP_SIZE	\
+	(ULMK_DT_DMAMUX1_BASE + ULMK_DT_DMAMUX1_SIZE - ULMK_DT_DMA1_BASE)
 #define ULMK_BOARD_DMA_MAX_SLOTS	3u
 #define ULMK_BOARD_DMA_SLOT_ADC		0u
 #define ULMK_BOARD_DMA_SLOT_I2C_TX	1u
@@ -190,8 +193,8 @@
 
 /* ── LTDC display ────────────────────────────────────────────────────── */
 
-#define ULMK_BOARD_LTDC_BASE		0x50001000u
-#define ULMK_BOARD_LTDC_MAP_SIZE	0x200u
+#define ULMK_BOARD_LTDC_BASE		ULMK_DT_LTDC_BASE
+#define ULMK_BOARD_LTDC_MAP_SIZE	ULMK_DT_LTDC_SIZE
 #define ULMK_BOARD_DISPLAY_W		1024u
 #define ULMK_BOARD_DISPLAY_H		600u
 #define ULMK_BOARD_DISPLAY_BPP		2u
@@ -215,8 +218,8 @@
 /* ── I2C3 (touch FT5446 @ 0x38, PH7 SCL / PH8 SDA AF4) ──────────────── */
 
 #define ULMK_BOARD_I2C_MAX		1u
-#define ULMK_BOARD_I2C3_BASE		0x40005C00u
-#define ULMK_BOARD_I2C_MAP_SIZE		0x400u
+#define ULMK_BOARD_I2C3_BASE		ULMK_DT_I2C3_BASE
+#define ULMK_BOARD_I2C_MAP_SIZE		ULMK_DT_I2C3_SIZE
 #define ULMK_BOARD_I2C_BITRATE_HZ	400000u
 #define ULMK_BOARD_I2C_SCL_PORT		7u	/* GPIOH */
 #define ULMK_BOARD_I2C_SCL_PIN		7u
@@ -231,17 +234,17 @@
 #define ULMK_BOARD_TOUCH_ADDR7		0x38u
 #define ULMK_BOARD_NVIC_EXTI9_5		23u
 #define ULMK_BOARD_IRQ_TOUCH_EXTI	4u
-#define ULMK_BOARD_EXTI_BASE		0x58000000u
-#define ULMK_BOARD_SYSCFG_BASE		0x58000400u
-#define ULMK_BOARD_EXTI_MAP_SIZE	0x400u
+#define ULMK_BOARD_EXTI_BASE		ULMK_DT_EXTI_BASE
+#define ULMK_BOARD_SYSCFG_BASE		ULMK_DT_SYSCFG_BASE
+#define ULMK_BOARD_EXTI_MAP_SIZE	ULMK_DT_EXTI_SIZE
 
 /* ── QUADSPI NOR W25Q128 (PF6–10 / PG6 AF9) ─────────────────────────── */
 
 #define ULMK_BOARD_QSPI_MAX		1u
-#define ULMK_BOARD_QSPI_BASE		0x52005000u
-#define ULMK_BOARD_QSPI_MAP_SIZE	0x1000u
-#define ULMK_BOARD_QSPI_FLASH_BASE	0x90000000u
-#define ULMK_BOARD_QSPI_FLASH_SIZE	(16u * 1024u * 1024u)
+#define ULMK_BOARD_QSPI_BASE		ULMK_DT_QSPI_BASE
+#define ULMK_BOARD_QSPI_MAP_SIZE	ULMK_DT_QSPI_SIZE
+#define ULMK_BOARD_QSPI_FLASH_BASE	ULMK_DT_QSPI_FLASH_BASE
+#define ULMK_BOARD_QSPI_FLASH_SIZE	ULMK_DT_QSPI_FLASH_SIZE
 #define ULMK_BOARD_NVIC_QSPI		92u
 #define ULMK_BOARD_IRQ_QSPI		5u
 	/* AHB 240 MHz / 16 = 15 MHz — conservative for bring-up */

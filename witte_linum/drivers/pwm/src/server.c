@@ -7,7 +7,7 @@
 #include "pwm_internal.h"
 
 #define PWM_STACK_SIZE	1536u
-#define TIM_MAP_SIZE	0x400u
+#define TIM_MAP_SIZE	ULMK_DT_TIM12_SIZE
 
 struct pwm_channel {
 	TIM_TypeDef *tim;
@@ -26,7 +26,7 @@ static struct pwm_channel g_channels[PWM_MAX_CH]
 	__attribute__((section(".user_bss")));
 
 static const uintptr_t g_tim_base[PWM_MAX_CH] = {
-	TIM12_BASE, TIM4_BASE,
+	ULMK_DT_TIM12_BASE, ULMK_DT_TIM4_BASE,
 };
 
 static void pwm_pinmux(const struct pwm_channel *ch)

@@ -1,25 +1,12 @@
 /* tc275_lite/memory.ld — Layer 3 chip input for SAK-TC275TP (3-core SMP).
  * See ulmk/docs/linker_spec.md §9.
  */
-MEMORY {
-	KERNEL_FLASH_NC (rx)  : ORIGIN = 0x80000000, LENGTH = 4M
-	KERNEL_FLASH    (rx)  : ORIGIN = 0xA0000000, LENGTH = 4M
-	/*
-	 * CPU0 is TC1.6E on TC275: DSPR = 112 KB (0x70000000–0x7001BFFF).
-	 * Past 0x7001C000 is reserved (SRIBE → Class 4 bus error).
-	 */
-	KERNEL_RAM      (rwx) : ORIGIN = 0x70000000, LENGTH = 112K
-	/*
-	 * CPU1 / CPU2 DSPR: CSA + ISP + park stack only — not user_pool.
-	 * Global 0x60000000 / 0x50000000; local alias 0xD0000000 from that core.
-	 */
-	KERNEL_RAM_CPU1 (rwx) : ORIGIN = 0x60000000, LENGTH = 24K
-	KERNEL_RAM_CPU2 (rwx) : ORIGIN = 0x50000000, LENGTH = 24K
-	SHARED_RAM      (rwx) : ORIGIN = 0x90000000, LENGTH = 32K
-	PERIPH          (rw)  : ORIGIN = 0xF0000000, LENGTH = 256M
-}
+/* MEMORY is generated from dts/board.dts. */
 
-ULMK_CSA_POOL_SIZE       = 0x4000;
+/* CPU0: 24 concurrent yield chains plus BSP services and IRQ entry
+ * exhausted 256 CSAs in silicon_pool_exhaust UP. Reserve 272 frames.
+ */
+ULMK_CSA_POOL_SIZE       = 0x4400;
 ULMK_CSA_POOL_CPU1_SIZE  = 0x2000;
 ULMK_CSA_POOL_CPU2_SIZE  = 0x2000;
 ULMK_KERNEL_STACK_SIZE   = 0x1000;

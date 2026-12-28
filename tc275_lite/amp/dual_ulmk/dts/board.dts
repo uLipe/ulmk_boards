@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT
+/dts-v1/;
+
+/ {
+	compatible = "infineon,tc275-lite-cpu2";
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	pspr@c0000000 {
+		ulmk,name = "KERNEL_FLASH";
+		reg = <0xc0000000 0x8000>;
+	};
+	dspr@50008000 {
+		ulmk,name = "KERNEL_RAM";
+		reg = <0x50008000 0x10000>;
+	};
+	memory@50018000 {
+		ulmk,name = "SHARED_RAM";
+		ulmk,id = <0>;
+		ulmk,kind = "tcm";
+		reg = <0x50018000 0x4000>;
+	};
+	soc@f0000000 {
+		ulmk,name = "PERIPH";
+		reg = <0xf0000000 0x10000000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		timer@f0000100 { ulmk,name = "STM1"; reg = <0xf0000100 0x100>; };
+		src@f0038000 { ulmk,name = "SRC"; reg = <0xf0038000 0x2000>; };
+		doorbell@f0000210 {
+			ulmk,name = "AMP_KICK";
+			ulmk,id = <1>;
+			ulmk,kind = "mmio";
+			reg = <0xf0000210 0x38>;
+		};
+	};
+};

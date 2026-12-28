@@ -22,14 +22,22 @@ void board_services_init(const ulmk_boot_info_t *info)
 	if (tid == ULMK_TID_INVALID)
 		ulmk_board_hil_mark(0x70u);
 
-	board_console_start(info);
-	ulmk_board_hil_mark(2u);
+	tid = board_console_start(info);
+	if (tid != ULMK_TID_INVALID) {
+		ulmk_board_hil_mark(2u);
+	}
 
-	tid = board_timer_start(info);
-	if (tid == ULMK_TID_INVALID)
+	if (board_timer_start(info) == ULMK_TID_INVALID) {
+		/* Callers assume TIM0 is readable when this function returns. */
 		ulmk_board_hil_mark(0x71u);
-	else
+		board_console_puts("board_services: STM0 map failed\n");
+		ulmk_thread_exit();
+	}
+	if (tid == ULMK_TID_INVALID) {
+		ulmk_board_hil_mark(0x72u);
+	} else {
 		ulmk_board_hil_mark(3u);
+	}
 
 	tid = gpio_init(0u);
 	if (tid != ULMK_TID_INVALID)

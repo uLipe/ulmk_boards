@@ -1,112 +1,124 @@
-# Witte-Linum (STM32H753ZI)
+# Witte Linum: from a blinking LED to a working display
 
-BSP for the **Witte Technology Linum** board (`st,stm32h753`).
+[![Leia esta documentação em Português (Brasil)](../docs/assets/icons/pt-BR.svg)](README.pt-BR.md)
 
-DTS reference (not parsed by the build): [`dts/zephyr.dts`](dts/zephyr.dts).
+The Witte Technology Linum runs one Cortex-M7 at 480 MHz. Start with
+green LD1 and a console you can read through the debugger. Before trying
+graphics, check that the root thread actually received external memory.
 
-| Item | Value |
-|------|--------|
-| SoC | STM32H753ZI (Cortex-M7 @ 480 MHz) |
-| Flash | `0x08000000` (2 MiB) |
-| RAM | AXI SRAM `0x24000000` |
-| SDRAM | FMC bank0 @ `0xC0000000` (8 MiB), init in `board_init` |
-| Display | LTDC RGB565 1024×600, double-buffer in SDRAM, flip on VSYNC |
-| Touch | FT5446 @ I2C3 `0x38`, INT PH9 (active-low EXTI9) |
-| QSPI NOR | W25Q128 @ QUADSPI (PF6–10 / PG6), indirect mode |
-| Console | **SEGGER RTT** ch0 (J-Link); USART1 still available as driver |
-| Status LED | Green LD1 = GPIOG2 (active-low) |
-| HAL | **STM32 LL only** (no Cube HAL objects) |
-| HIL | RTT capture (`scripts/hil-rtt-capture.sh`); silicon UP suite via RTT |
+## Prepare the bench
 
-Requires kernel `ULMK_MMAP_SHARED` / `ULMK_CAP_MAP_SHARED` for SDRAM and
-framebuffer windows (Normal MPU attrs — not Device).
+Keep `ulmk`, `ulmk_boards` and `ulmk_apps` side by side. Use Python 3
+and Docker for the build. On the host, connect [J-Link over SWD](jlink/README.md)
+and install SEGGER tools plus `arm-none-eabi-objcopy` and `arm-none-eabi-nm`.
+The console is **RTT channel 0**, not USART1. Review the
+[dependency setup](deps/README.md) before fetching the headers and RTT.
 
-## Setup deps
-
-```bash
-cd deps && ./fetch.sh
-```
-
-## Build
-
-From the `ulmk` tree:
+Run these Bash commands in **`ulmk/`**:
 
 ```bash
 BOARD=../ulmk_boards/witte_linum
-ELF=/home/ulipe/fun/build/ulipe-arm-witte_linum/ulmk
-
-python3 tools/dev.py build --board $BOARD --clean --no-components \
-  --component board_blinky
-```
-
-ELF: `build/ulipe-arm-witte_linum/ulmk`
-
-## Flash / debug (J-Link default)
-
-```bash
-ULMK_PROBE=jlink ./scripts/flash.sh /path/to/ulmk
-./scripts/debug.sh          # GDB :3333 + RTT via JLinkRTTClient
-```
-
-## HIL without UART — RTT
-
-```bash
-BOARD=../ulmk_boards/witte_linum
-ELF=/home/ulipe/fun/build/ulipe-arm-witte_linum/ulmk
+ELF=../build/ulipe-arm-witte_linum/ulmk
 CAP=$BOARD/scripts/hil-rtt-capture.sh
-
-$CAP $ELF 'Witte-Linum blinky|status LED' 15
-$CAP $ELF 'SDRAM: PASS' 15
-$CAP $ELF 'PWM backlight|duty' 15
-$CAP $ELF 'buzzer|PWM' 15
-$CAP $ELF 'CAN loopback|tx id=' 15
-$CAP $ELF 'ADC scan|ch' 15
-$CAP $ELF 'display hello running' 15
-$CAP $ELF 'QSPI: PASS|QSPI: TC OK|QSPI JEDEC' 15
-$CAP $ELF 'touch waiting|touch x=' 20   # touch panel for x/y lines
-$CAP $ELF 'display touch running' 15  # banner+uptime+XY; touch for beep
+"$BOARD/deps/fetch.sh"
 ```
 
-## Drivers (client/server)
+## Build and observe the first image
 
-| Driver | Notes |
-|--------|--------|
-| `pinmux` | AF / pull / direction via LL GPIO |
-| `gpio` | in/out; EXTI subscribe = ENOTSUP for now |
-| `uart` | USART1 available; **console uses RTT** |
-| `board_rtt` | SEGGER RTT ch0 for printk + board_console |
-| `pwm` | TIM12 backlight (PH6), TIM4 buzzer; server owns TIM mmap |
-| `can` | FDCAN1↔FDCAN2 loopback demo |
-| `adc` | ADC one-shot via `dma` slot 0 (no local DMA mmap) |
-| `dma` | DMA1+DMAMUX pool; copy-in/out IPC; worker per stream slot |
-| `display` | LTDC RGB565 double-buffer in SDRAM; `display_write` / `display_flip` |
-| `i2c` | I2C3 @ 400 kHz; TX/RX via `dma` slots 1/2 + EV notif |
-| `touch` | FT5446 EXTI9 + I2C read (server owns EXTI/SYSCFG mmap) |
-| `qspi` | QUADSPI indirect; `qspi_cmd_read` / `qspi_read`; TCF IRQ notif |
+```bash
+build_linum() {
+    python3 tools/dev.py build --board "$BOARD" --clean --no-components \
+        --component "$1"
+}
+build_linum board_blinky
+```
 
-## Components (demos)
+Stop if the build failed. The next command **replaces the firmware** at
+`0x08000000`, verifies it, starts the target and captures the console.
+Confirm the probe and save anything you need before proceeding.
 
-| Component | Expect on RTT |
-|-----------|----------------|
-| `board_blinky` | blinky / status LED |
-| `board_sdram_smoke` | `SDRAM: PASS` |
-| `board_pwm_backlight` | backlight PWM banner |
-| `board_pwm_buzzer` | buzzer PWM banner |
-| `board_can_loopback` | `tx id=` / loopback |
-| `board_adc_scan` | channel scan lines |
-| `display_hello` | (apps) `display hello running` + panel banner via `/dev/disp0` |
-| `display_touch` | (apps) `display touch running`; panel XY + buzzer beep via DM |
-| `lvgl_benchmark` | (apps) `lvgl benchmark`; LVGL 9.5 DIRECT dual-FB + sysmon |
-| `board_qspi_jedec` | `QSPI JEDEC:` + `QSPI: PASS` (or `TC OK` if ID unexpected) |
-| `board_touch_xy` | `touch probe OK` / `touch waiting` / `touch x=` |
+```bash
+"$CAP" "$ELF" 'Witte-Linum blinky' 3
+```
 
-Board DM adapters: `display_dm`, `touch_dm` (`board_devices` → `/dev/disp0`,
-`/dev/input0`).  LVGL submodule: `ulmk_apps/deps/lvgl`.
+Expect `status LED = green LD1 (GPIOG2), 100 ms` and a light changing
+state every 100 ms. The final argument is a **settling time**: the
+[capture script](scripts/hil-rtt-capture.sh) resets the CPU, runs it for
+three seconds, then reads the RTT buffer. It does not wait for a match
+on a live stream. For standalone programming use [flash.sh](scripts/flash.sh)
+instead of capture; J-Link is the default, `ULMK_PROBE=stlink` selects OpenOCD.
 
-Display banner (panel): `ulmk Microkernel` / `Hello Linum!` / `uptime: NNNNNN s`.
+## Prove the memory path before drawing
 
-## Silicon certs (UP)
+```bash
+build_linum board_sdram_smoke && "$CAP" "$ELF" 'SDRAM: PASS' 3
+```
 
-Same `board_services` / console / timer contract as other kits. Silicon UP
-cases from `ulmk_apps/silicon/` run via the matching `scripts/hil-silicon-*.sh`
-(RTT), including `silicon_device_manager`. SMP is not supported on this board.
+[Startup](board_init.c) initializes the external memory controller and
+checks two words at `0xC0000000`. Only a successful probe publishes the
+8 MiB bank. The [smoke component](components/board_sdram_smoke/src/root_thread.c)
+distinguishes three failures:
+
+| RTT suffix after `SDRAM: FAIL` | Check first |
+|---|---|
+| `(early probe)` | Probe marker and descriptor kind, base and size |
+| `(mmap)` | Shared mapping capability, size and returned address |
+| `(probe)` | [Readiness check](board_sdram.c) after mapping |
+
+`SDRAM: PASS` is a startup check, not a full memory test. With the panel
+attached, try the portable roots from `ulmk_apps` separately:
+
+```bash
+build_linum display_hello && "$CAP" "$ELF" 'display_hello: PASS' 5
+build_linum display_touch && "$CAP" "$ELF" 'press' 10
+```
+
+The first presents a blue frame through `/dev/disp0`. Touch during the
+second run to see `press` and `release` from `/dev/input0`. For the LVGL
+9.5 DIRECT dual-buffer benchmark, initialize the **apps** submodule:
+
+```bash
+git -C ../ulmk_apps submodule update --init deps/lvgl
+build_linum lvgl_benchmark && "$CAP" "$ELF" 'lvgl benchmark' 5
+```
+
+This checks startup only. Use a live RTT client to follow the scenes
+through `lvgl bench DONE scenes=`.
+
+## Check a single peripheral
+
+Rebuild for every row: `build_linum NAME` replaces the same ELF. Check
+the physical effect as well as the log; a PWM banner alone is not proof
+of a waveform.
+
+| [Component](components/) | Evidence |
+|---|---|
+| `board_adc_scan` | `ch0=` through `ch9=` every 500 ms |
+| `board_pwm_backlight` | `PWM backlight` and a brightness ramp at 1 kHz carrier |
+| `board_pwm_buzzer` | `PWM buzzer` and a 2 kHz tone alternating on/off every 250 ms |
+| `board_can_loopback` | `tx id=123` then `rx id=123` on a [connected test bus](../docs/en/user-guide/index.md) |
+| `board_qspi_jedec` | `QSPI JEDEC:` and `QSPI: PASS`; `TC OK` alone means an unrecognized ID |
+| `board_touch_xy` | `probe ret=`, `waiting for touch...`, then `touch x=` on contact |
+
+```bash
+build_linum board_qspi_jedec && "$CAP" "$ELF" 'QSPI: PASS' 5
+build_linum board_touch_xy && "$CAP" "$ELF" 'touch x=' 10
+```
+
+## Run a silicon case or recover the console
+
+The [silicon wrappers](scripts/) use RTT and the matching `ulmk_apps`
+component. This is a single-core target; do not pass `--enable-smp`.
+
+```bash
+build_linum silicon_e2e && "$BOARD/scripts/hil-silicon-e2e.sh" "$ELF"
+build_linum silicon_device_manager &&
+    "$BOARD/scripts/hil-silicon-device-manager.sh" "$ELF"
+```
+
+If LD1 blinks but RTT is empty, stop other probe clients, check the
+`_SEGGER_RTT` symbol against the flashed image and retry the short
+`board_blinky` capture. If the board no longer starts, use the
+[debug and recovery guide](jlink/README.md).
+
+Next: [Drivers, wiring and memory](drivers/README.md) · [All boards](../README.md).

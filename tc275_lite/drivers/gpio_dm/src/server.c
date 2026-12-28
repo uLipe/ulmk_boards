@@ -135,7 +135,8 @@ ulmk_tid_t gpio_dm_init(uint8_t n)
 	attr.arg = &g_ctx[n];
 	attr.priority = 2u;
 	attr.stack_size = GPIO_DM_STACK;
-	attr.privilege = ULMK_PRIV_DRIVER;
+	attr.privilege = ULMK_PRIV_USER;
+	attr.caps = ULMK_CAP_NONE;
 	tid = ulmk_thread_create(&attr);
 	if (tid == ULMK_TID_INVALID) {
 		ulmk_ep_destroy(ep);

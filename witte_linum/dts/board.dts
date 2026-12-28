@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: MIT
+/include/ "zephyr.dts"
+
+/* The STM32 bindings already use CPU physical addresses. */
+&flash { ranges; };
+&flash0 { ulmk,name = "KERNEL_FLASH"; };
+
+/* Split AXI SRAM before giving the remaining block to userspace. */
+&sram0 {
+	ulmk,name = "KERNEL_RAM";
+	reg = <0x24000000 0x60000>;
+};
+
+/ {
+	memory@24060000 {
+		device_type = "memory";
+		reg = <0x24060000 0x1ff00>;
+		ulmk,name = "SHARED_RAM";
+		ulmk,id = <0>;
+		ulmk,kind = "ram";
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+		marker@2407ff00 {
+			ulmk,name = "SDRAM_MARK";
+			reg = <0x2407ff00 0x100>;
+		};
+	};
+
+	aperture@40000000 {
+		ulmk,name = "PERIPH";
+		reg = <0x40000000 0x20000000>;
+	};
+
+	syscon@58000400 {
+		ulmk,name = "SYSCFG";
+		reg = <0x58000400 0x400>;
+		ulmk,id = <17>;
+		ulmk,kind = "mmio";
+	};
+
+	/* The two FDCAN controllers share one message RAM. */
+	can-ram@4000ac00 {
+		ulmk,name = "CAN_RAM";
+		reg = <0x4000ac00 0x2800>;
+		ulmk,id = <18>;
+		ulmk,kind = "mmio";
+	};
+
+};
+
+/* Indirect mode: the NOR is not available as RAM at boot. */
+&ext_memory { ulmk,name = "QSPI_FLASH"; };
+
+&sdram1 {
+	ulmk,name = "SDRAM";
+	ulmk,id = <1>;
+	ulmk,kind = "sdram";
+	ulmk,requires-probe;
+};
+
+&dtcm { ulmk,name = "DTCM"; ulmk,id = <2>; ulmk,kind = "tcm"; };
+&usart1 { ulmk,name = "USART1"; ulmk,id = <3>; ulmk,kind = "mmio"; };
+&ltdc { ulmk,name = "LTDC"; ulmk,id = <4>; ulmk,kind = "mmio"; };
+&i2c3 { ulmk,name = "I2C3"; ulmk,id = <5>; ulmk,kind = "mmio"; };
+&adc1 {
+	status = "okay";
+	ulmk,name = "ADC1";
+	ulmk,id = <6>;
+	ulmk,kind = "mmio";
+};
+&timers2 {
+	status = "okay";
+	ulmk,name = "TIM2";
+	ulmk,id = <7>;
+	ulmk,kind = "mmio";
+};
+&timers4 { ulmk,name = "TIM4"; ulmk,id = <8>; ulmk,kind = "mmio"; };
+&timers12 { ulmk,name = "TIM12"; ulmk,id = <9>; ulmk,kind = "mmio"; };
+&pinctrl { ulmk,name = "GPIO"; ulmk,id = <10>; ulmk,kind = "mmio"; };
+&rcc { ulmk,name = "RCC"; ulmk,id = <11>; ulmk,kind = "mmio"; };
+&exti { ulmk,name = "EXTI"; ulmk,id = <12>; ulmk,kind = "mmio"; };
+&dma1 { ulmk,name = "DMA1"; ulmk,id = <13>; ulmk,kind = "mmio"; };
+&dmamux1 { ulmk,name = "DMAMUX1"; ulmk,id = <14>; ulmk,kind = "mmio"; };
+
+/* Split multi-range Zephyr nodes into single physical resources. */
+&fdcan1 {
+	reg = <0x4000a000 0x400>;
+	ulmk,name = "FDCAN1";
+	ulmk,id = <15>;
+	ulmk,kind = "mmio";
+};
+&fdcan2 {
+	reg = <0x4000a400 0x400>;
+	ulmk,name = "FDCAN2";
+	ulmk,id = <16>;
+	ulmk,kind = "mmio";
+};
+&quadspi {
+	reg = <0x52005000 0x1000>;
+	ulmk,name = "QSPI";
+	ulmk,id = <19>;
+	ulmk,kind = "mmio";
+};
