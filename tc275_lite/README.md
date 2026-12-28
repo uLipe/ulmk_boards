@@ -18,6 +18,17 @@ This BSP does **not** ship a `root_thread`.  Your application (or an ulmk
 component such as `hello_world`) provides `ulmk_root_thread()` and calls
 `board_services_init(info)` at startup.
 
+### CPU0 context budget
+
+`memory.ld` reserves **272 CSAs (17 KiB)** on CPU0. With 256 frames,
+`silicon_pool_exhaust` UP ran out of contexts (`FCX=0`, class 3) while
+24 yielding threads and the board services were live. A suspended syscall
+can retain a whole call chain, not just the two frames of a new thread.
+The extra 1 KiB comes from DSPR0, not the userspace heap in DSPR1. The
+same test still creates 24 threads before exhaustion and checks recovery
+of threads, endpoints and notifications. This is a measured configuration,
+not a guaranteed thread limit for applications with deeper call chains.
+
 ## Architecture
 
 ```mermaid

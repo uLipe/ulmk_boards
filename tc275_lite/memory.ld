@@ -3,7 +3,10 @@
  */
 /* MEMORY is generated from dts/board.dts. */
 
-ULMK_CSA_POOL_SIZE       = 0x4000;
+/* CPU0: 24 concurrent yield chains plus BSP services and IRQ entry
+ * exhausted 256 CSAs in silicon_pool_exhaust UP. Reserve 272 frames.
+ */
+ULMK_CSA_POOL_SIZE       = 0x4400;
 ULMK_CSA_POOL_CPU1_SIZE  = 0x2000;
 ULMK_CSA_POOL_CPU2_SIZE  = 0x2000;
 ULMK_KERNEL_STACK_SIZE   = 0x1000;
