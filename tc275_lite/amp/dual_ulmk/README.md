@@ -1,21 +1,33 @@
-# TC275 Lite: two independent ulmk kernels
+# TC275 Lite dual AMP: exchange messages between two ulmk kernels
 
-`SMP=0 DUAL=1` selects two UP images. CPU0 boots the board, owns the
+[![Leia esta documentação em Português (Brasil)](../../../docs/assets/icons/pt-BR.svg)](README.pt-BR.md)
+
+[All boards](../../../README.md) · [First project](../../README.md) · [SMP tutorial](../../components/README.md#one-kernel-on-three-cores) · [Silicon checks](../../scripts/README.md)
+
+Asymmetric multiprocessing (AMP) with `SMP=0 DUAL=1` selects two
+single-core (UP) images. CPU0 boots the board, owns the
 console and starts CPU2. CPU1 stays parked. CPU2 has its own kernel,
 MPU, tick, root thread, IRQ driver and unprivileged echo service. It is
 physical CPU2 but logical CPU0 in its own kernel. This is a cold-start
 test, not an SMP secondary boot or a live attach.
 
-The entry point for the build is **`ulmk_assymetric/ports/tc275`**, not
-this directory. It reuses the host, loader, virtqueues, direct echoes,
-RPC tickets and local IPC baseline of the bare-metal gate. The board
-profile supplies the second SDK build and the dual-only handshake.
-The bare-metal profiles remain the streaming tests.
+![CPU0 and CPU2 exchange requests and replies through shared DSPR2 and STM2 interrupts. CPU2 calls a local echo service over IPC; CPU1 stays parked.](../../../docs/assets/diagrams/dual.en.png)
 
-## Build and preflight
+[Draw.io source](../../../docs/assets/diagrams/dual.en.drawio)
+
+Only the message crosses kernels. CPU2 owns the service endpoint and
+the bridge owns its IRQ notification. Neither handle is meaningful on CPU0.
+
+## Build and inspect the images without hardware
+
+The build starts in **`ulmk_assymetric/ports/tc275`**, not here. The port
+reuses the bare-metal host, loader, virtqueues, direct echoes, RPC tickets
+and local IPC baseline. This [Makefile](Makefile) builds the second SDK;
+the board profile adds the dual-only handshake. Only the bare-metal
+profiles exercise streaming.
 
 Use sibling checkouts of `ulmk`, `ulmk_assymetric` and `ulmk_boards`,
-the Lite BSP's TC27D iLLD dependency and the `ulipe-microkernel:dev`
+the [TC27D iLLD dependency](../../deps/README.md) and the `ulipe-microkernel:dev`
 image. The TriCore port must support `ULMK_TRICORE_BOOT_CPU` in startup,
 IRQ exit, CPU ID and tick routing. Run from `ulmk_assymetric`:
 
@@ -36,25 +48,17 @@ dual artifacts live in `ports/tc275/build-dual/`. **Only `host.elf` is
 flashable**. It includes the original BMHD and the stripped CPU2
 `payload.elf`. `cpu2.elf` retains symbols for inspection. The host
 preflight checks the loader windows, BMHD, PFlash budget and embedded
-bytes. `verify_dual.py` additionally checks the CPU2 compile flags,
+bytes. [verify_dual.py](verify_dual.py) additionally checks the CPU2 compile flags,
 startup guard, CSA segment calculation, logical IRQ slot, STM1 selection,
 strong local watchdog/EndInit hooks, privilege placement and RAM bounds.
 The build rejects `SMP=1 DUAL=1`: the SMP host would need STM1.
 
-## Ownership and boot
+## Trace ownership during boot
 
-```text
- CPU0: ulmk UP (STM0)      CPU1: parked      CPU2: ulmk UP (STM1)
- ┌─────────────────────┐                    ┌────────────────────┐
- │ Host driver         │   shared DSPR2     │ Bridge driver      │
- │   request           ├── ring + STM2 SR0 ►│   ep_call_timeout  │
- │   wait on SR1       │◄─ ring + STM2 SR1 ─┤         ↕ IPC      │
- │   check reply       │                    │ User echo service  │
- └─────────────────────┘                    └────────────────────┘
-```
+### Memory and startup
 
-Only the message crosses kernels. CPU2 owns the service endpoint and
-the bridge owns its IRQ notification. Neither handle is meaningful on CPU0.
+Compare the [AMP topology](topology.dts) with the [CPU2 inventory](dts/board.dts).
+The code has different addresses for the loader and the executing CPU:
 
 | Region | CPU0 address | CPU2 address | Size |
 |---|---|---|---:|
@@ -72,11 +76,13 @@ alias. The CPU2 SDK has no `USER_HEAP` resource and never initializes
 the host's DSPR1 heap. The low BSP secondary reservations are untouched.
 
 The remote uses `-DULMK_TRICORE_BOOT_CPU=2 -DULMK_ARCH_NUM_CPU=1` for
-kernel C and assembly. `local_init.c` wraps the board init call so only
+kernel C and assembly. [local_init.c](local_init.c) wraps the board init call so only
 the local watchdog is disabled. The link takes the BSP's CPU-local
 watchdog and EndInit routines from `board_init.c.obj`; section GC removes
 the primary PLL, Safety WDT, board probe and CPU launch paths. No second
 BMHD, PFlash execution slot or second flash operation is needed.
+
+### Ticks and message interrupts
 
 | Function | Peripheral | SRC | Target / SRPN |
 |---|---|---|---|
@@ -91,6 +97,12 @@ would not be independent. Instead, only one side owns STM2 at a time:
 the receiver clears its compare and acknowledges its IRQ before a new
 one-shot can be armed. Both directions use a 5,000-tick (50 µs) lead.
 Neither driver needs an SRC mapping, IRQ attach or a polling loop.
+
+### Handshake and echo
+
+Follow [dual_host.c](dual_host.c) and [remote.c](remote.c) together.
+The [shared definitions](_dual.h) specify the ready marker `0x554c4d32`
+and the queue area of 8192 bytes.
 
 1. CPU0 starts its tick and sleeps 1,500 ms to allow UART capture after
    reset. Its driver binds and enables SR1, maps the two resources, sets
@@ -110,17 +122,26 @@ Neither driver needs an SRC mapping, IRQ attach or a polling loop.
    before returning the response. CPU0 checks every echo, all 256 local
    calls, IRQ shutdown and the final CPU0 IPC rendezvous.
 
-## Silicon procedure
+If `DUAL: wait=` appears, inspect `stage`, `sleeps`, `calls` and `ICR`
+before looking at the payload. Two wakes alone do not prove that SR1
+reached CPU0. A call-count mismatch after READY points to the exchange
+or local IPC phase.
 
-Use exclusive access to the TC275 Lite and an existing TAS session
-restricted to that kit. On this bench `udevadm info -q property -n
-/dev/ttyUSB1` identified `058b:0043`, serial `LK7WL3NX`, interface 01.
-Stop if the device differs or another session owns it. The BSP script
+## Run the three profiles on silicon
+
+Keep the same `ulmk_assymetric` shell and `build_gate` function. Use
+exclusive access to the TC275 Lite and a [TAS session](../../scripts/README-openocd.md)
+restricted to that kit. On the reference bench `udevadm info -q property -n /dev/ttyUSB1`
+identified `058b:0043`, serial `LK7WL3NX`, interface 01. Substitute your
+verified VCOM. Stop if the device is unexpected or busy. Close OpenOCD
+and serial clients; standalone helpers can terminate them. The BSP script
 replaces application PFlash and opens ASCLIN0 at 115200 **after** flash
 and release. Do not program either CPU2 ELF separately.
 
-Run the complete UP and SMP silicon regression before the AMP captures.
-This also requires the sibling `ulmk_apps` checkout. Stop on failure.
+Run the [complete UP and SMP silicon regression](../../scripts/README.md)
+before the AMP captures. This also requires the sibling `ulmk_apps`
+checkout and pySerial. Stop on failure. Rebuild each profile cleanly
+and capture the three images in order, with a 12 s UART window each.
 
 ```sh
 export ULMK_HIL_SERIAL=/dev/ttyUSB1
@@ -131,7 +152,6 @@ capture() {
     "$PWD/ports/tc275/$1/host.elf" "AMP_TC275: PASS host=$2 remote=CPU2" 12
 }
 
-# Clean preflights and run the three AMP gates sequentially on the kit.
 build_gate 0 0
 build_gate 1 0
 build_gate 0 1
@@ -140,9 +160,9 @@ capture build-smp SMP2
 capture build-dual DUAL-UP
 ```
 
-## TC275 Lite HIL — 2026-12-28
+## Interpret the recorded HIL run of 2026-12-28
 
-The final setup uses 272 CSAs on CPU0 and 128 on CPU2. The silicon suite
+The recorded setup used 272 CSAs on CPU0 and 128 on CPU2. The silicon suite
 passed 15/15 UP and 17/17 SMP before the three AMP captures. The following
 is the dual UART output:
 

@@ -1,130 +1,120 @@
-# Host tools install (TC275 Lite Kit)
+# TC275 Lite host tools: TAS, flashing and GDB
 
-Automated setup for flashing and debugging on **Linux x86_64**.
+[![Leia esta documentação em Português (Brasil)](../../docs/assets/icons/pt-BR.svg)](README-openocd.pt-BR.md)
 
-## One-shot install
+[All boards](../../README.md) · [First project](../README.md) · [First boot tutorial](../../docs/en/getting-started/index.md) · [HIL](README.md)
 
-1. Download **TAS for Linux** from Infineon (browser; file is often named `DAS_*`):
-   https://www.infineon.com/design-resources/platforms/aurix-software-tools/aurix-tools/tas  
-   Example: `DAS_8.3.0_linux_x64.deb`  
-   Direct link (browser):  
-   https://softwaretools-hosting.infineon.com/packages/com.ifx.tb.tool.infineontoolaccesssockettas/versions/8.3.0/artifacts/DAS_8.3.0_linux_x64.deb/download
+Use Linux x86-64 on the USB host. The dev container builds the firmware;
+the host runs Infineon's Tool Access Socket (TAS) server and a patched
+OpenOCD client. The distribution's OpenOCD does not provide this setup.
 
-   Infineon labels the Linux TAS package `DAS_*` — legacy naming, not the Windows DAS GUI.
+## Install once
 
-   The `.deb` includes **libftd2xx 1.4.27** (works on Ubuntu 22.04). You do not
-   need a separate FTDI download unless you want headers for other tools.
-
-2. (Optional) **libftd2xx** from FTDI only if not using the TAS `.deb`:
-   https://ftdichip.com/drivers/d2xx-drivers/  
-   Recent builds (1.4.34/1.4.35) need glibc 2.38+ — avoid on Ubuntu 22.04.
-
-3. Run the installer:
+1. Download [Infineon TAS](https://www.infineon.com/design-resources/platforms/aurix-software-tools/aurix-tools/tas)
+   in a browser ([8.3.0 package](https://softwaretools-hosting.infineon.com/packages/com.ifx.tb.tool.infineontoolaccesssockettas/versions/8.3.0/artifacts/DAS_8.3.0_linux_x64.deb/download)).
+   `DAS_*` is a Linux package name here, not the Windows GUI. The installer
+   tries `DAS_*` and `TAS_*` automatically if no archive is given; the API
+   may require sign-in.
+2. Review [install-host-tools.sh](install-host-tools.sh). On Debian/Ubuntu
+   it uses `sudo` for apt and USB rules, adds `plugdev` membership and
+   grants mode `0666` to USB devices with vendor IDs `058b` and `0403`.
+   On shared hosts, use `--skip-udev` and arrange narrower access.
+3. From `ulmk_boards/tc275_lite/scripts` run:
 
 ```bash
-cd ulmk_boards/tc275_lite/scripts
-chmod +x install-host-tools.sh
-./install-host-tools.sh \
+./install-host-tools.sh --skip-ftdi \
   --tas-archive ~/Downloads/DAS_8.3.0_linux_x64.deb
 ```
 
-This installs into `~/.local/aurix/` by default:
+The `.deb` bundles `libftd2xx` 1.4.27, compatible with Ubuntu 22.04.
+`--skip-ftdi` skips the separate download. For older archives lacking
+the library, omit that flag and pass `--ftdi-archive` with a local
+[D2XX](https://ftdichip.com/drivers/d2xx-drivers/) `.tgz`. Releases
+1.4.34/1.4.35 can require glibc 2.38+. The bundled copy takes precedence.
 
-| Component | Purpose |
-|-----------|---------|
-| `libftd2xx` | FTDI library for onboard DAP |
-| `tas/` | Infineon `tas_server` |
-| `bin/openocd` | [go2sh/aurix-openocd](https://github.com/go2sh/aurix-openocd) with TAS client |
-| `bin/tricore-elf-gcc` / `tricore-elf-gdb` | Host-side debug (same family as ulmk container) |
-| `env.sh` | `PATH` + `LD_LIBRARY_PATH` + `ULMK_TAS_SERVER` |
+Check the final summary under `~/.local/aurix`: `lib/libftd2xx.so`,
+`tas/` with `tas_server`, `bin/openocd`, `bin/tricore-elf-gcc` and
+`bin/tricore-elf-gdb` (13.4.1 toolchain bundle), and `env.sh`. Use
+`--prefix /opt/aurix` for a different writable destination. Source its
+`env.sh` in each terminal to set `ULMK_AURIX_PREFIX`, `PATH`,
+`LD_LIBRARY_PATH` and `ULMK_TAS_SERVER`. [aurix-env.sh](aurix-env.sh)
+also checks the original user's home via `SUDO_USER`.
 
-Custom prefix:
+## Start a dedicated session
 
-```bash
-./install-host-tools.sh --prefix /opt/aurix \
-  --ftdi-archive /path/to/libftd2xx-linux-x86_64-*.tgz \
-  --tas-archive /path/to/DAS_8.3.0_linux_x64.deb
-```
-
-Partial install / retry:
-
-```bash
-./install-host-tools.sh --skip-apt --skip-toolchain   # only OpenOCD
-./install-host-tools.sh --tas-archive ... --skip-openocd  # only TAS
-./install-host-tools.sh --quiet                         # hide shell commands
-```
-
-## Daily workflow
+After a group change, sign in again or run `newgrp plugdev`. Reconnect
+the kit over USB and start TAS without sudo from the same directory:
 
 ```bash
 source ~/.local/aurix/env.sh
-
-# Terminal 1 — kit on USB3
 ./start-tas.sh
-
-# Terminal 2 — flash
-./flash.sh /path/to/ulmk.elf
-
-# Or debug
-./debug.sh
-tricore-elf-gdb -ex 'target remote :3333' /path/to/ulmk.elf
 ```
 
-Serial output (userspace `board_console_puts`): USB COM port, **115200 8N1**.
+Leave this terminal open. [start-tas.sh](start-tas.sh) reuses an existing
+server; verify it serves this kit. It checks TCP 24817 for up to 15 s.
+A running PID without a visible listener is a warning, not proof of USB
+access. Allow only one OpenOCD client. **Flash and debug cleanup can kill
+other OpenOCD processes.** Close other sessions first.
 
-## Patch series (upstream contribution)
-
-`install-host-tools.sh` applies the unified diffs in `../openocd/patches/`
-(see `openocd/patches/README.md`) on top of go2sh/aurix-openocd.
-
-Regenerate after editing a local clone:
+Return to the [first project](../README.md) to build and flash. For an
+already built image, in a second terminal in `tc275_lite/scripts`:
 
 ```bash
-scripts/regen-openocd-patches.sh ~/.local/aurix/src/aurix-openocd
+ELF="$(realpath ../../../build/ulipe-tricore-tc275_lite/ulmk)"
+./flash.sh "$ELF"
 ```
 
-HIL smoke:
+This overwrites application PFlash. [flash.sh](flash.sh) uses
+[elf-flash-hex.py](elf-flash-hex.py) to pack only flash `PT_LOAD`
+segments into linear Intel HEX at `0x80000000`. A raw ELF can misdirect
+erase via RAM addresses. Erase and program require **separate OpenOCD
+sessions**; a third session issues `reset run` to restore standalone boot.
+Expect `flash + start — done` before opening the VCOM (115200 8N1).
+
+`ULMK_FLASH_VERBOSE=1` shows paths and timings. The program budget
+`ULMK_FLASH_TIMEOUT` defaults to 90 s; erase and release each allow 20 s.
+`ULMK_FLASH_VERIFY=1` requests readback, which can fail on TAS. The default
+`0` means that successful programming is not a byte-for-byte verification.
+
+## Debug the matching image
+
+After flashing, start [debug.sh](debug.sh) in terminal two. In a third
+terminal, also in `tc275_lite/scripts`, run:
 
 ```bash
-scripts/hil-boot-check.sh build/.../ulmk
-scripts/hil-step-test.sh   build/.../ulmk
+source ~/.local/aurix/env.sh
+tricore-elf-gdb -ex 'target remote :3333' \
+  ../../../build/ulipe-tricore-tc275_lite/ulmk
 ```
 
-## Notes
+The default target is CPU0. See [target selection](../openocd/README.md)
+for multiple cores or preserving a reset cause. Detach GDB and stop
+`debug.sh` before flashing again. Its exit hook attempts a hot release;
+this is not the standalone `reset run` check.
 
-- **TAS** may auto-download (tries `DAS_*` and `TAS_*` names); if that fails,
-  download the `.deb` in a browser and pass `--tas-archive`.
-- Installer writes **udev rules** and adds you to `plugdev` so `tas_server`
-  runs **without sudo** (re-login or `newgrp plugdev` after first install).
-- `start-tas.sh` finds `env.sh` even under `sudo` (uses `SUDO_USER`).
-- OpenOCD config: `openocd/tc275_lite.cfg` + `target/infineon/tc27x.cfg`.
-- `flash.sh` packs flash LOAD segments into linear Intel HEX (`scripts/elf-flash-hex.py`)
-  before programming — do not pass raw ELF to OpenOCD (RAM VMAs break erase).
-- **TC27x flash uses two OpenOCD sessions** (erase, then program). A single
-  `program`/`erase+write` session fails after erase on hardware.
-- Set `ULMK_FLASH_VERIFY=1` to attempt verify after program (currently broken
-  on TAS — read path fails; leave at 0).
-- Rebuild OpenOCD after pulling BSP changes:
-  `./install-host-tools.sh --skip-apt --skip-ftdi --skip-tas --skip-toolchain --skip-udev`
-- Build the firmware in the ulmk dev container; flash from the host with USB.
+## Repair an installation
 
-## Troubleshooting
+From `tc275_lite/scripts`, retry the OpenOCD stage after BSP updates:
 
-| Symptom | Check |
-|---------|--------|
-| `openocd not found` | `source ~/.local/aurix/env.sh`; flash.sh uses `~/.local/aurix/bin/openocd` |
-| `Can't find interface/aurix-das.cfg` | Wrong OpenOCD — need go2sh/aurix-openocd, not distro package |
-| `No matching target for OCDS` | Rebuild OpenOCD after `install-host-tools.sh` (TAS Lite Kit patch); ensure `tas_server` is the only client on :24817 |
-| `Failed to start session` | Another `tas_basic_client_rw` / stale OpenOCD left connected — kill it, retry |
-| `Failed to execute flash erase sequence` | Rebuild OpenOCD with TC27x `tc3xx` patch (`install-host-tools.sh`); use `flash.sh` (two-phase erase+program) |
-| `run after write 0xaf005554 failed` | Erase and program must be separate OpenOCD sessions — use current `flash.sh` |
-| `Failed to enque read` on verify | Known TAS/read gap — flash without verify (`ULMK_FLASH_VERIFY=0`, default) |
-| `gdb requested a non-existing register (reg_num=36)` | Rebuild OpenOCD with TC2xx `aurix` GDB patch (`install-host-tools.sh`) |
-| `Cannot insert breakpoint` at flash | Rebuild OpenOCD with `0002` patch; `tc27x.cfg` forces `gdb breakpoint_override hard` |
-| `s` / `stepi` hang in GDB | Rebuild OpenOCD — needs `0002` patch (`aurix_step`); run `hil-step-test.sh` |
-| `GLIBC_2.38 not found` (host gdb) | Host Ubuntu 22.04 — use ulmk container GDB or newer distro for host toolchain |
-| FTDI / USB permission | Re-run installer (udev + plugdev) |
-| OpenOCD configure fails | `sudo apt install autoconf automake libtool texinfo libusb-1.0-0-dev` |
+```bash
+./install-host-tools.sh --skip-apt --skip-ftdi --skip-tas \
+  --skip-toolchain --skip-udev
+```
 
-Manual details: [Infineon TAS](https://www.infineon.com/design-resources/platforms/aurix-software-tools/aurix-tools/tas),
-[aurix-openocd](https://github.com/go2sh/aurix-openocd).
+The installer may reuse a build if patch markers already exist. For changed
+patches see [manual rebuild and checks](../openocd/patches/README.md).
+For a TAS-only retry, supply `--tas-archive` with `--skip-openocd`,
+`--skip-toolchain`, `--skip-ftdi`, `--skip-apt` and `--skip-udev`.
+`--quiet` hides commands; `--jobs N` limits the parallel build.
+
+| Symptom | Next check |
+|---|---|
+| `openocd not found` or missing interface config | Source the correct `env.sh`. Expect `share/openocd/scripts/interface/tas_client.cfg` in the patched prefix. |
+| `No matching target for OCDS` | Check the single kit, TAS listener and patch `0003`. |
+| `Failed to start session` | Close stale OpenOCD or `tas_basic_client_rw` clients before retrying. |
+| `Failed to execute flash erase sequence` or `run after write 0xaf005554 failed` | Check patch `0001` and the separate erase/write sessions. |
+| `Failed to enque read` during verify | Known TAS readback issue. Distinguish this from a failed write. |
+| `reg_num=36`, `Cannot insert breakpoint`, or stalled `s` / `stepi` | Check patch `0002`, hardware breakpoints and [hil-step-test.sh](hil-step-test.sh). |
+| Host GDB needs `GLIBC_2.38` | Use the container GDB with host networking or a compatible host. |
+| USB denied or TAS exits | Check cable, FTDI library, udev rules and active groups. UART access is separate. |
+| Configure fails | Check `autoconf automake libtool texinfo libusb-1.0-0-dev libhidapi-dev` and the installer apt stage. |

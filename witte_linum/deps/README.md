@@ -1,22 +1,41 @@
-# STM32 Cube LL + SEGGER RTT for Witte-Linum (`deps/`)
+# Linum dependencies: STM32 headers and the RTT console
 
-| Item | Value |
-|------|--------|
-| Device CMSIS | https://github.com/STMicroelectronics/cmsis_device_h7 tag `v1.10.7` |
-| CMSIS Core | https://github.com/STMicroelectronics/cmsis_core tag `v5.9.0` |
-| LL / HAL tree | https://github.com/STMicroelectronics/stm32h7xx_hal_driver tag `v1.11.6` |
-| RTT | https://github.com/SEGGERMicro/RTT (console / printk) |
-| Device | `STM32H753xx` |
+[![Leia esta documentação em Português (Brasil)](../../docs/assets/icons/pt-BR.svg)](README.pt-BR.md)
 
-**Only the LL layer** (`stm32h7xx_ll_*.h` inlines) is used. HAL `.c` / `HAL_*` are not linked.
-SEGGER RTT (`SEGGER_RTT.c`) is linked for J-Link console.
+## Fetch the sources
 
-## Setup
+From `ulmk/`, with Git and network access, run:
 
 ```bash
-cd "$(dirname "$0")"
-./fetch.sh
+../ulmk_boards/witte_linum/deps/fetch.sh
 ```
 
-`stm32ll.cmake` + `rtt.cmake` wire includes/sources. Clock bring-up lives in
-`board_init.c`. Console is RTT (not USART).
+Review the destinations first. [fetch.sh](fetch.sh) keeps directories
+containing a `.git` directory without updating or checking their revision.
+It removes and recreates other destinations with these names. Preserve
+local changes or manually installed copies before running it.
+
+| Destination | Source revision on a fresh fetch | Required file |
+|---|---|---|
+| `cmsis_device_h7` | ST `v1.10.7` | `Include/stm32h753xx.h` |
+| `cmsis_core` | ST `v5.9.0` | `Core/Include/core_cm7.h` |
+| `stm32h7xx_hal_driver` | ST `v1.11.6` | `Inc/stm32h7xx_ll_gpio.h` |
+| `rtt` | SEGGER RTT default branch, unpinned | `RTT/SEGGER_RTT.c` |
+
+## What gets linked
+
+[stm32ll.cmake](stm32ll.cmake) selects CMSIS register definitions and
+STM32 LL inline functions. [board_ll.h](board_ll.h) collects the headers;
+[board.cmake](../board.cmake) selects `STM32H753xx` and `RTT_USE_ASM=0`.
+No Cube HAL `.c` files or `HAL_*` runtime are linked. Clock setup lives
+in [board_init.c](../board_init.c); controllers without LL coverage, such
+as [FDCAN](../drivers/can/src/server.c), use CMSIS definitions directly.
+
+[rtt.cmake](rtt.cmake) does compile `SEGGER_RTT.c`. The local
+[configuration](SEGGER_RTT_Conf.h) sets 4096 bytes upstream and 64 bytes
+downstream. This is the console transport, independent of USART1.
+If configuration stops on a missing file, check the table and the actual
+revision before rebuilding. LVGL belongs to `ulmk_apps/deps/lvgl` for
+the benchmark; this fetch script does not install it.
+
+Next: [Build the first Linum image](../README.md).
