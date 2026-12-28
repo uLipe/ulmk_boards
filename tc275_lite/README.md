@@ -14,11 +14,18 @@ registered through `board_devices`.  Board policy is `board_console`,
 (USB VCOM).  **No kernel printk** — `ulmk_printk_char_out` is a no-op; use
 `board_console_puts()` from apps.
 
-This BSP does **not** ship a `root_thread`.  Your application (or an ulmk
+The default BSP does **not** select a `root_thread`. Your application (or an ulmk
 component such as `hello_world`) provides `ulmk_root_thread()` and calls
 `board_services_init(info)` at startup.
 
 ## AMP profiles and mandatory silicon checks
+
+Keep applications using this kit's LEDs, pinmux and device drivers under
+`components/`. Hardware-specific multi-image profiles live under `amp/`.
+The [dual ulmk profile](amp/dual_ulmk/README.md) builds an independent UP
+kernel for CPU2, with its own root, stack, CSA pool, STM1 tick and DSPR2
+inventory. CPU0 owns the board and CPU1 stays parked. The generic IPC and
+stream examples remain in the sibling `ulmk_assymetric` checkout.
 
 Always run the full silicon suite before AMP-specific hardware checks.
 With sibling `ulmk` and `ulmk_apps`, the dev image and a TAS session
