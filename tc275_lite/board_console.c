@@ -9,10 +9,14 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdarg.h>
+#include <ulmk/config.h>
 #include <ulmk/microkernel.h>
 #include "board_config.h"
 #include "board_console.h"
 #include <asclin.h>
+#if ULMK_CONFIG_DEBUG_PRINTK && ULMK_CONFIG_BOOT_BANNER
+#include <ulmk/boot_banner.h>
+#endif
 
 #define CONSOLE_LOG_SIZE	2048u
 #define CONSOLE_ASCLIN		0u
@@ -71,6 +75,17 @@ static void console_server(void *arg)
 	(void)arg;
 	reply.label = 0u;
 	reply.words[0] = 0u;
+
+#ifdef ULMK_BOOT_BANNER
+	/* Keep the bounded HIL log available for application results. */
+	len = sizeof(ULMK_BOOT_BANNER) - 1u;
+	if (asclin_tx_buf(CONSOLE_ASCLIN, (const uint8_t *)ULMK_BOOT_BANNER,
+			  len) != (int)len) {
+		for (buf = "console: incomplete boot banner\n"; *buf; buf++) {
+			console_log_putc(*buf);
+		}
+	}
+#endif
 
 	for (;;) {
 		if (ulmk_ep_recv(g_ep, &msg, &sender) != ULMK_OK)

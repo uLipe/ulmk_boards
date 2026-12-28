@@ -11,6 +11,9 @@
 
 #include <ulmk/resources.h>
 
+/* Only the userspace console owns ASCLIN0; the kernel has no output sink. */
+#define ULMK_BOARD_CONSOLE_BANNER	1
+
 #define ULMK_BOARD_RESOURCE(name)	(UINT64_C(1) << ULMK_RESOURCE_ID_##name)
 
 /*
