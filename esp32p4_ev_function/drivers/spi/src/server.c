@@ -6,9 +6,8 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <ulmk/microkernel.h>
-#include "spi.h"
+#include "_spi.h"
 #include "gdma_axi.h"
-#include "board_config.h"
 #include "pinmux_internal.h"
 #include "board_console.h"
 
@@ -166,8 +165,9 @@ static int spi_wait_clear(uint32_t addr, uint32_t bit, uint32_t spins_max)
 	uint32_t spins = 0u;
 
 	while ((rd(addr) & bit) != 0u) {
-		if (++spins > spins_max)
+		if (++spins > spins_max) {
 			return ULMK_ETIMEOUT;
+		}
 	}
 	return ULMK_OK;
 }
@@ -197,8 +197,9 @@ static void spi_pins(struct spi_inst *spi, int loopback)
 	cfg.pin = hw->mosi_gpio;
 	cfg.matrix_out = hw->d_out;
 	/* IE needed so matrix can sample MOSI for soft loopback. */
-	if (loopback)
+	if (loopback) {
 		cfg.flags = PINMUX_F_PERIPH_OE | PINMUX_F_IE;
+	}
 	(void)pinmux_apply(&cfg);
 	cfg.flags = PINMUX_F_PERIPH_OE;
 
@@ -256,49 +257,25 @@ static void spi_hw_init(struct spi_inst *spi)
 	spi->ready = 1u;
 }
 
-static int spi_xfer_hw(struct spi_inst *spi, const uint8_t *tx,
-		       uint8_t *rx, uint32_t len)
+static void spi_dma_prepare(const struct spi_inst *spi, uint32_t len)
 {
-	uint32_t bits;
-	int rc;
-	int got;
-
-	if (!spi->ready || !tx || !rx || len == 0u || len > 64u)
-		return ULMK_EINVAL;
-
-	bits = len * 8u;
-	wr(spi_reg(spi, SPI_MS_DLEN), bits - 1u);
-
+	wr(spi_reg(spi, SPI_MS_DLEN), len * 8u - 1u);
 	wr(spi_reg(spi, SPI_DMA_CONF),
 	   SPI_BUF_AFIFO_RST | SPI_RX_AFIFO_RST);
 	wr(spi_reg(spi, SPI_DMA_CONF),
 	   SPI_DMA_RX_ENA | SPI_DMA_TX_ENA | SPI_RX_EOF_EN);
-
-	rc = gdma_axi_rx_arm(spi->rx_slot, rx, len);
-	if (rc != ULMK_OK)
-		return rc;
-	rc = gdma_axi_tx_arm(spi->tx_slot, tx, len);
-	if (rc != ULMK_OK)
-		return rc;
-
-	spi_apply_config(spi);
-	wr(spi_reg(spi, SPI_CMD), SPI_CMD_USR);
-
-	rc = gdma_axi_tx_wait(spi->tx_slot);
-	got = gdma_axi_rx_wait(spi->rx_slot);
-	wr(spi_reg(spi, SPI_DMA_CONF), 0u);
-
-	if (rc != ULMK_OK)
-		return rc;
-	if (got < 0)
-		return got;
-	(void)len;
-	return ULMK_OK;
 }
 
-#define SPI_MSG_XFER	1u
-#define SPI_MSG_LOOP	2u
-#define SPI_IPC_MAX	16u
+static void spi_dma_start(struct spi_inst *spi)
+{
+	spi_apply_config(spi);
+	wr(spi_reg(spi, SPI_CMD), SPI_CMD_USR);
+}
+
+static void spi_dma_stop(const struct spi_inst *spi)
+{
+	wr(spi_reg(spi, SPI_DMA_CONF), 0u);
+}
 
 /*
  * DMA buffers get a cache line to themselves.  gdma_axi cleans the source and
@@ -309,62 +286,76 @@ static int spi_xfer_hw(struct spi_inst *spi, const uint8_t *tx,
  */
 #define SPI_DMA_LINE	64u
 
+_Static_assert(SPI_IPC_MAX <= SPI_DMA_LINE, "SPI payload exceeds DMA buffer");
+
 static uint8_t g_dma_tx[ULMK_BOARD_SPI_MAX][SPI_DMA_LINE]
 	__attribute__((aligned(SPI_DMA_LINE)));
 static uint8_t g_dma_rx[ULMK_BOARD_SPI_MAX][SPI_DMA_LINE]
 	__attribute__((aligned(SPI_DMA_LINE)));
 
+static int transfer_dma(uint8_t n, uint32_t len)
+{
+	struct spi_inst *spi = &g_spi[n];
+	int rc;
+	int got;
+
+	if (!spi->ready) {
+		return ULMK_EINVAL;
+	}
+	spi_dma_prepare(spi, len);
+	rc = gdma_axi_rx_arm(spi->rx_slot, g_dma_rx[n], len);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	rc = gdma_axi_tx_arm(spi->tx_slot, g_dma_tx[n], len);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+
+	spi_dma_start(spi);
+	rc = gdma_axi_tx_wait(spi->tx_slot);
+	got = gdma_axi_rx_wait(spi->rx_slot);
+	spi_dma_stop(spi);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	return got < 0 ? got : ULMK_OK;
+}
+
+static int dispatch(uint8_t n, const ulmk_msg_t *msg)
+{
+	uint32_t len = msg->words[0];
+	uint32_t i;
+	int rc;
+
+	rc = spi_unpack_request(msg, g_dma_tx[n]);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	for (i = 0u; i < len; i++) {
+		g_dma_rx[n][i] = 0u;
+	}
+	if (msg->label == SPI_MSG_LOOP) {
+		spi_pins(&g_spi[n], 1);
+	}
+	return transfer_dma(n, len);
+}
+
 static void spi_server(void *arg)
 {
 	uint8_t n = (uint8_t)(uintptr_t)arg;
-	struct spi_inst *spi = &g_spi[n];
 	ulmk_ep_t ep = g_spi_eps[n];
 	ulmk_msg_t msg;
 	ulmk_msg_t reply;
 	ulmk_tid_t sender;
-	uint8_t *local_tx = g_dma_tx[n];
-	uint8_t *local_rx = g_dma_rx[n];
-	uint32_t i;
-	uint32_t len;
+	int rc;
 
 	for (;;) {
-		if (ulmk_ep_recv(ep, &msg, &sender) != ULMK_OK)
+		if (ulmk_ep_recv(ep, &msg, &sender) != ULMK_OK) {
 			continue;
-		reply.label = 0u;
-		reply.words[0] = (uint32_t)ULMK_EINVAL;
-		reply.words[1] = 0u;
-		reply.words[2] = 0u;
-		reply.words[3] = 0u;
-		reply.words[4] = 0u;
-		reply.words[5] = 0u;
-		if (msg.label == SPI_MSG_XFER || msg.label == SPI_MSG_LOOP) {
-			int rc;
-
-			/* words[0]=len; words[1]=unused; words[2..5]=payload */
-			len = msg.words[0];
-			if (len == 0u || len > SPI_IPC_MAX) {
-				reply.words[0] = (uint32_t)ULMK_EINVAL;
-				ulmk_ep_reply(sender, &reply);
-				continue;
-			}
-			for (i = 0u; i < len; i++) {
-				local_tx[i] = (uint8_t)((msg.words[2u + i / 4u] >>
-							 ((i % 4u) * 8u)) &
-							0xFFu);
-				local_rx[i] = 0u;
-			}
-
-			if (msg.label == SPI_MSG_LOOP)
-				spi_pins(spi, 1);
-			rc = spi_xfer_hw(spi, g_dma_tx[n], g_dma_rx[n], len);
-			reply.words[0] = (uint32_t)rc;
-			if (rc == ULMK_OK) {
-				for (i = 0u; i < len; i++)
-					reply.words[1u + i / 4u] |=
-						((uint32_t)local_rx[i] <<
-						 ((i % 4u) * 8u));
-			}
 		}
+		rc = dispatch(n, &msg);
+		spi_pack_reply(&reply, rc, g_dma_rx[n], msg.words[0]);
 		ulmk_ep_reply(sender, &reply);
 	}
 }
@@ -377,10 +368,9 @@ ulmk_tid_t spi_init(uint8_t n)
 	ulmk_tid_t tid;
 	uint32_t periph;
 
-	if (n >= ULMK_BOARD_SPI_MAX)
+	if (n >= ULMK_BOARD_SPI_MAX || g_spi_eps[n] != ULMK_EP_INVALID) {
 		return ULMK_TID_INVALID;
-	if (g_spi_eps[n] != ULMK_EP_INVALID && g_spi_eps[n] != 0)
-		return ULMK_TID_INVALID;
+	}
 
 	spi = &g_spi[n];
 	spi->hw = &g_spi_hw[n];
@@ -389,17 +379,20 @@ ulmk_tid_t spi_init(uint8_t n)
 	periph = GDMA_AXI_PERIPH_SPI2 + n;
 
 	/* Root must have created the shared GDMA-AXI server first. */
-	if (gdma_axi_channel_open(spi->rx_slot, periph, 0u) != ULMK_OK)
+	if (gdma_axi_channel_open(spi->rx_slot, periph, 0u) != ULMK_OK) {
 		return ULMK_TID_INVALID;
-	if (gdma_axi_channel_open(spi->tx_slot, periph, 0u) != ULMK_OK)
+	}
+	if (gdma_axi_channel_open(spi->tx_slot, periph, 0u) != ULMK_OK) {
 		return ULMK_TID_INVALID;
+	}
 
 	spi_pins(spi, 1);
 	spi_hw_init(spi);
 
 	ep = ulmk_ep_create();
-	if (ep == ULMK_EP_INVALID)
+	if (ep == ULMK_EP_INVALID) {
 		return ULMK_TID_INVALID;
+	}
 	g_spi_eps[n] = ep;
 
 	attr.name       = "spi";
@@ -417,66 +410,4 @@ ulmk_tid_t spi_init(uint8_t n)
 	ulmk_cap_grant(tid, ULMK_CAP_MAP_PERIPH);
 	board_console_printf("spi%u: gdma-axi\r\n", n + 2u);
 	return tid;
-}
-
-int spi_transfer(uint8_t n, const uint8_t *tx, uint8_t *rx, uint32_t len)
-{
-	ulmk_msg_t msg;
-	uint32_t i;
-	int rc;
-
-	if (n >= ULMK_BOARD_SPI_MAX ||
-	    g_spi_eps[n] == ULMK_EP_INVALID || g_spi_eps[n] == 0)
-		return ULMK_ESRCH;
-	if (len == 0u || len > SPI_IPC_MAX)
-		return ULMK_EINVAL;
-	msg.label = SPI_MSG_XFER;
-	msg.words[0] = len;
-	msg.words[1] = 0u;
-	for (i = 0u; i < 4u; i++)
-		msg.words[2u + i] = 0u;
-	for (i = 0u; i < len; i++)
-		msg.words[2u + i / 4u] |=
-			((uint32_t)(tx ? tx[i] : 0u) << ((i % 4u) * 8u));
-	rc = ulmk_ep_call(g_spi_eps[n], &msg);
-	if (rc != ULMK_OK)
-		return rc;
-	rc = (int)(int32_t)msg.words[0];
-	if (rc == ULMK_OK && rx) {
-		for (i = 0u; i < len; i++)
-			rx[i] = (uint8_t)((msg.words[1u + i / 4u] >>
-					   ((i % 4u) * 8u)) & 0xFFu);
-	}
-	return rc;
-}
-
-int spi_loopback(uint8_t n, const uint8_t *tx, uint8_t *rx, uint32_t len)
-{
-	ulmk_msg_t msg;
-	uint32_t i;
-	int rc;
-
-	if (n >= ULMK_BOARD_SPI_MAX ||
-	    g_spi_eps[n] == ULMK_EP_INVALID || g_spi_eps[n] == 0)
-		return ULMK_ESRCH;
-	if (len == 0u || len > SPI_IPC_MAX)
-		return ULMK_EINVAL;
-	msg.label = SPI_MSG_LOOP;
-	msg.words[0] = len;
-	msg.words[1] = 0u;
-	for (i = 0u; i < 4u; i++)
-		msg.words[2u + i] = 0u;
-	for (i = 0u; i < len; i++)
-		msg.words[2u + i / 4u] |=
-			((uint32_t)(tx ? tx[i] : 0u) << ((i % 4u) * 8u));
-	rc = ulmk_ep_call(g_spi_eps[n], &msg);
-	if (rc != ULMK_OK)
-		return rc;
-	rc = (int)(int32_t)msg.words[0];
-	if (rc == ULMK_OK && rx) {
-		for (i = 0u; i < len; i++)
-			rx[i] = (uint8_t)((msg.words[1u + i / 4u] >>
-					   ((i % 4u) * 8u)) & 0xFFu);
-	}
-	return rc;
 }
