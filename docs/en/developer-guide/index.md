@@ -67,6 +67,39 @@ long reply. The three-byte example does not use that space.
    The root prints the bytes and checks the manufacturer. If only `TC OK`
    appears, check the flash and pins before changing the interrupt route.
 
+## Test the IPC format without a board
+
+Keep byte packing and length checks in the driver's private header. The
+client calls the endpoint; the server decodes the request before starting
+the controller. Do not assume that two drivers share a wire format:
+
+| Driver | Request | Successful reply |
+|---|---|---|
+| [TC275 CAN](../../../tc275_lite/drivers/can/src/can_internal.h) | SEND: ID, DLC, then two data words | RECV: status, ID with DLC at bit 16, then two data words |
+| [TC275 I2C](../../../tc275_lite/drivers/i2c/src/i2c_internal.h) | Address, length, up to 8 bytes | Byte count, then data from word 1 |
+| [P4 SPI](../../../esp32p4_ev_function/drivers/spi/src/_spi.h) | Length, reserved word, 1–16 bytes | Status, then data from word 1 |
+| [Linum I2C](../../../witte_linum/drivers/i2c/src/i2c_internal.h) | Address, lengths, data from word 2 | Status, reserved word, up to 16 bytes from word 2 |
+
+On Linum, `i2c_writeread` sends one request (1–4 bytes out, 1–16 in).
+The server waits for STOP before starting the read. A failed write ends
+the request. The [DMA client](../../../witte_linum/drivers/dma/src/client.c)
+splits a 16-byte write into two LOAD messages of 12 and 4 bytes, then
+arms the stream. On TC275, `i2c_writeread` makes two separate IPC calls.
+
+Run the [codec tests](../../../tests/ipc_codecs/Makefile) from the root of
+`ulmk_boards`, with `ulmk` alongside it:
+
+```bash
+docker run --rm --network none --tmpfs /tmp:exec \
+  -v "$PWD:/ulmk_boards:ro" -v "$PWD/../ulmk:/ulmk:ro" \
+  -w /ulmk_boards/tests/ipc_codecs ulipe-microkernel:dev \
+  make BUILD=/tmp/codecs clean gen_config all run
+```
+
+The tests use real IPC clients and a simulated endpoint. The Linum test
+also runs the I2C dispatcher with registers in RAM. Verify IRQ delivery,
+DMA cache coherency and electrical timing on the boards.
+
 ## Extend the pattern
 
 For multiple controllers, index state, endpoints and threads by instance;

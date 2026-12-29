@@ -69,6 +69,40 @@ bytes não usa esse espaço.
    A raiz imprime os bytes e confere o fabricante. Se aparecer apenas `TC OK`,
    confira a flash e os pinos antes de mudar a rota da interrupção.
 
+## Teste o formato IPC sem a placa
+
+Mantenha o empacotamento dos bytes e a validação dos tamanhos no cabeçalho
+privado do driver. O cliente chama o endpoint; o servidor decodifica o
+pedido antes de acionar o controlador. O formato varia entre os drivers:
+
+| Driver | Pedido | Resposta em caso de sucesso |
+|---|---|---|
+| [CAN do TC275](../../../tc275_lite/drivers/can/src/can_internal.h) | SEND: ID, DLC e duas palavras de dados | RECV: status, ID com DLC a partir do bit 16 e duas palavras de dados |
+| [I2C do TC275](../../../tc275_lite/drivers/i2c/src/i2c_internal.h) | Endereço, tamanho e até 8 bytes | Contagem de bytes e dados a partir da palavra 1 |
+| [SPI do P4](../../../esp32p4_ev_function/drivers/spi/src/_spi.h) | Tamanho, palavra reservada e 1 a 16 bytes | Status e dados a partir da palavra 1 |
+| [I2C da Linum](../../../witte_linum/drivers/i2c/src/i2c_internal.h) | Endereço, tamanhos e dados a partir da palavra 2 | Status, palavra reservada e até 16 bytes a partir da palavra 2 |
+
+Na Linum, `i2c_writeread` envia um único pedido (1 a 4 bytes de escrita,
+1 a 16 de leitura). O servidor aguarda o STOP antes de iniciar a leitura.
+Se a escrita falhar, o pedido termina ali. O [cliente DMA](../../../witte_linum/drivers/dma/src/client.c)
+divide uma escrita de 16 bytes em duas mensagens LOAD de 12 e 4 bytes
+antes de armar o canal. No TC275, `i2c_writeread` faz duas chamadas IPC.
+
+Execute os [testes de codecs](../../../tests/ipc_codecs/Makefile) na raiz
+de `ulmk_boards`, com `ulmk` no mesmo diretório pai:
+
+```bash
+docker run --rm --network none --tmpfs /tmp:exec \
+  -v "$PWD:/ulmk_boards:ro" -v "$PWD/../ulmk:/ulmk:ro" \
+  -w /ulmk_boards/tests/ipc_codecs ulipe-microkernel:dev \
+  make BUILD=/tmp/codecs clean gen_config all run
+```
+
+Os testes usam os clientes IPC reais e um endpoint simulado. O teste da
+Linum também executa o despacho do I2C com registradores em RAM. Verifique
+nas placas a entrega das IRQs, a coerência de cache do DMA e os tempos dos
+sinais elétricos.
+
 ## Adapte o modelo
 
 Com vários controladores, indexe estado, endpoints e threads por instância;
