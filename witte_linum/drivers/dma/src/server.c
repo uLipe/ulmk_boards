@@ -39,7 +39,7 @@ struct dma_slot {
 ulmk_ep_t g_dma_ep;
 static struct dma_slot g_slots[DMA_MAX_SLOTS]
 	__attribute__((section(".user_bss")));
-static uint8_t g_dma_ready __attribute__((section(".user_bss")));
+static ulmk_tid_t g_dispatcher __attribute__((section(".user_bss")));
 
 static const uint32_t g_lifcr_mask[DMA_MAX_SLOTS] = {
 	0x0000003Du, 0x00000F40u, 0x003D0000u,
@@ -191,20 +191,6 @@ static int do_close(uint8_t slot)
 	return ULMK_OK;
 }
 
-static int do_load(uint8_t slot, uint32_t offset, const uint8_t *data,
-		   uint32_t len)
-{
-	uint32_t i;
-
-	if (slot >= DMA_MAX_SLOTS || !g_slots[slot].open)
-		return ULMK_EINVAL;
-	if (!data || len == 0u || offset + len > DMA_XFER_MAX)
-		return ULMK_EINVAL;
-	for (i = 0u; i < len; i++)
-		g_slots[slot].buf[offset + i] = data[i];
-	return ULMK_OK;
-}
-
 static int do_arm(uint8_t slot, uintptr_t periph, uint32_t len,
 		  uint32_t timeout_ms)
 {
@@ -226,100 +212,71 @@ static int do_arm(uint8_t slot, uintptr_t periph, uint32_t len,
 	return ret;
 }
 
-static int do_wait(uint8_t slot, uint32_t timeout_ms, uint8_t *out,
-		   uint32_t len)
+static int do_wait(uint8_t slot, uint32_t *len)
 {
 	struct dma_slot *s;
 	uint32_t bits = 0u;
-	uint32_t i;
 	int ret;
 
-	if (slot >= DMA_MAX_SLOTS || !g_slots[slot].open)
+	if (slot >= DMA_MAX_SLOTS || !g_slots[slot].open) {
 		return ULMK_EINVAL;
+	}
 	s = &g_slots[slot];
-	(void)timeout_ms;
+	/* The worker owns the timeout supplied at ARM, not WAIT. */
 	ret = ulmk_notif_wait(s->done_notif, 1u << DMA_NOTIF_DONE, &bits);
-	if (ret != ULMK_OK)
+	if (ret != ULMK_OK) {
 		return ret;
-	if (out && len > 0u && (s->flags & DMA_FLAG_DIR_M2P) == 0u) {
-		if (len > s->len)
-			len = s->len;
-		for (i = 0u; i < len; i++)
-			out[i] = s->buf[i];
+	}
+	if (s->flags & DMA_FLAG_DIR_M2P) {
+		*len = 0u;
+	} else if (*len > s->len) {
+		*len = s->len;
 	}
 	return s->result;
 }
 
-static void unpack_payload(const ulmk_msg_t *msg, uint32_t w0, uint8_t *dst,
-			   uint32_t len)
+static int dispatch(const ulmk_msg_t *msg, ulmk_msg_t *reply)
 {
-	uint32_t i;
+	uint8_t slot = (uint8_t)msg->words[0];
+	uint32_t len = msg->words[2];
+	int ret;
 
-	for (i = 0u; i < len && i < DMA_XFER_MAX; i++)
-		dst[i] = (uint8_t)((msg->words[w0 + (i / 4u)] >>
-				    ((i % 4u) * 8u)) & 0xFFu);
-}
-
-static void pack_payload(ulmk_msg_t *msg, uint32_t w0, const uint8_t *src,
-			 uint32_t len)
-{
-	uint32_t i;
-
-	msg->words[w0] = 0u;
-	msg->words[w0 + 1u] = 0u;
-	msg->words[w0 + 2u] = 0u;
-	msg->words[w0 + 3u] = 0u;
-	for (i = 0u; i < len && i < DMA_XFER_MAX; i++)
-		msg->words[w0 + (i / 4u)] |=
-			(uint32_t)src[i] << ((i % 4u) * 8u);
+	switch (msg->label) {
+	case DMA_MSG_OPEN:
+		return do_open(slot, (uint8_t)msg->words[1], msg->words[2]);
+	case DMA_MSG_CLOSE:
+		return do_close(slot);
+	case DMA_MSG_LOAD:
+		if (slot >= DMA_MAX_SLOTS || !g_slots[slot].open) {
+			return ULMK_EINVAL;
+		}
+		return dma_unpack_load(msg, g_slots[slot].buf);
+	case DMA_MSG_ARM:
+		return do_arm(slot, msg->words[1], len, msg->words[3]);
+	case DMA_MSG_WAIT:
+		ret = do_wait(slot, &len);
+		if (ret == ULMK_OK && len) {
+			dma_pack_wait(reply, g_slots[slot].buf, len);
+		}
+		return ret;
+	default:
+		return ULMK_EINVAL;
+	}
 }
 
 static void dma_dispatcher(void *arg)
 {
 	ulmk_msg_t msg;
-	ulmk_msg_t reply;
 	ulmk_tid_t sender;
-	uint8_t tmp[DMA_XFER_MAX];
-	uint32_t len;
 
 	(void)arg;
 	for (;;) {
-		if (ulmk_ep_recv(g_dma_ep, &msg, &sender) != ULMK_OK)
-			continue;
-		reply.label = 0u;
-		reply.words[0] = (uint32_t)ULMK_EINVAL;
-		reply.words[1] = 0u;
-		reply.words[2] = 0u;
-		reply.words[3] = 0u;
-		reply.words[4] = 0u;
-		reply.words[5] = 0u;
+		ulmk_msg_t reply = {0};
 
-		if (msg.label == DMA_MSG_OPEN) {
-			reply.words[0] = (uint32_t)do_open(
-				(uint8_t)msg.words[0], (uint8_t)msg.words[1],
-				msg.words[2]);
-		} else if (msg.label == DMA_MSG_CLOSE) {
-			reply.words[0] =
-				(uint32_t)do_close((uint8_t)msg.words[0]);
-		} else if (msg.label == DMA_MSG_LOAD) {
-			len = msg.words[2];
-			unpack_payload(&msg, 3u, tmp, len);
-			reply.words[0] = (uint32_t)do_load(
-				(uint8_t)msg.words[0], msg.words[1], tmp, len);
-		} else if (msg.label == DMA_MSG_ARM) {
-			/* words[3] optional timeout_ms for the inline TC wait */
-			reply.words[0] = (uint32_t)do_arm(
-				(uint8_t)msg.words[0],
-				(uintptr_t)msg.words[1], msg.words[2],
-				msg.words[3]);
-		} else if (msg.label == DMA_MSG_WAIT) {
-			len = msg.words[2];
-			reply.words[0] = (uint32_t)do_wait(
-				(uint8_t)msg.words[0], msg.words[1], tmp, len);
-			if ((int)(int32_t)reply.words[0] == ULMK_OK &&
-			    len > 0u)
-				pack_payload(&reply, 2u, tmp, len);
+		if (ulmk_ep_recv(g_dma_ep, &msg, &sender) != ULMK_OK) {
+			continue;
 		}
+		reply.words[0] = (uint32_t)dispatch(&msg, &reply);
 		ulmk_ep_reply(sender, &reply);
 	}
 }
@@ -334,8 +291,9 @@ ulmk_tid_t dma_init(void)
 		"dmaw0", "dmaw1", "dmaw2",
 	};
 
-	if (g_dma_ready)
-		return (ulmk_tid_t)1u;
+	if (g_dispatcher != ULMK_TID_INVALID) {
+		return g_dispatcher;
+	}
 
 	g_dma_ep = ulmk_ep_create();
 	if (g_dma_ep == ULMK_EP_INVALID)
@@ -380,6 +338,6 @@ ulmk_tid_t dma_init(void)
 	if (disp == ULMK_TID_INVALID)
 		return ULMK_TID_INVALID;
 	ulmk_cap_grant(disp, ULMK_CAP_IRQ);
-	g_dma_ready = 1u;
+	g_dispatcher = disp;
 	return disp;
 }

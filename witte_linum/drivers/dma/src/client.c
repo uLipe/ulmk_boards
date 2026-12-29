@@ -16,43 +16,12 @@ static int dma_call(ulmk_msg_t *msg)
 	return (int)(int32_t)msg->words[0];
 }
 
-static void pack_bytes(ulmk_msg_t *msg, uint32_t w0, const uint8_t *data,
-		       size_t len)
-{
-	size_t i;
-
-	msg->words[w0] = 0u;
-	msg->words[w0 + 1u] = 0u;
-	msg->words[w0 + 2u] = 0u;
-	if (!data)
-		return;
-	for (i = 0u; i < len && i < 12u; i++)
-		msg->words[w0 + (i / 4u)] |=
-			(uint32_t)data[i] << ((i % 4u) * 8u);
-}
-
-static void unpack_bytes(const ulmk_msg_t *msg, uint32_t w0, uint8_t *data,
-			 size_t len)
-{
-	size_t i;
-
-	if (!data)
-		return;
-	for (i = 0u; i < len && i < DMA_XFER_MAX; i++)
-		data[i] = (uint8_t)((msg->words[w0 + (i / 4u)] >>
-				     ((i % 4u) * 8u)) & 0xFFu);
-}
-
 static int dma_load(uint8_t slot, uint32_t offset, const uint8_t *data,
 		    size_t len)
 {
-	ulmk_msg_t msg = {0};
+	ulmk_msg_t msg;
 
-	msg.label = DMA_MSG_LOAD;
-	msg.words[0] = slot;
-	msg.words[1] = offset;
-	msg.words[2] = (uint32_t)len;
-	pack_bytes(&msg, 3u, data, len);
+	dma_pack_load(&msg, slot, offset, data, len);
 	return dma_call(&msg);
 }
 
@@ -88,10 +57,11 @@ int dma_arm(uint8_t stream_slot, uintptr_t periph_addr, const void *buf,
 	if (len == 0u || len > DMA_XFER_MAX)
 		return ULMK_EINVAL;
 	if (buf) {
-		for (off = 0u; off < len; off += 12u) {
+		for (off = 0u; off < len; off += DMA_LOAD_MAX) {
 			chunk = len - off;
-			if (chunk > 12u)
-				chunk = 12u;
+			if (chunk > DMA_LOAD_MAX) {
+				chunk = DMA_LOAD_MAX;
+			}
 			ret = dma_load(stream_slot, (uint32_t)off, p + off,
 				       chunk);
 			if (ret != ULMK_OK)
@@ -116,8 +86,9 @@ int dma_wait(uint8_t stream_slot, void *out, size_t len, uint32_t timeout_ms)
 	msg.words[1] = timeout_ms;
 	msg.words[2] = (uint32_t)len;
 	ret = dma_call(&msg);
-	if (ret == ULMK_OK && out && len > 0u)
-		unpack_bytes(&msg, 2u, (uint8_t *)out, len);
+	if (ret == ULMK_OK && out && len > 0u) {
+		dma_unpack_wait(&msg, out, len);
+	}
 	return ret;
 }
 

@@ -8,6 +8,7 @@
  */
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include <ulmk/microkernel.h>
 #include <dma.h>
 #include "board_config.h"
@@ -28,8 +29,6 @@
 ulmk_ep_t g_i2c_eps[I2C_MAX];
 static ulmk_notif_t g_i2c_notif __attribute__((section(".user_bss")));
 static I2C_TypeDef *g_i2c __attribute__((section(".user_bss")));
-static uint8_t g_tx_buf[I2C_XFER_MAX] __attribute__((section(".user_bss")));
-static uint8_t g_rx_buf[I2C_XFER_MAX] __attribute__((section(".user_bss")));
 static uint32_t g_bitrate __attribute__((section(".user_bss")));
 
 static void i2c_pinmux(void)
@@ -59,21 +58,27 @@ static void i2c_hw_init(void)
 		     I2C_CR1_ERRIE;
 }
 
+static void hw_clear_events(void)
+{
+	g_i2c->ICR = 0x3F38u;
+}
+
 static void i2c_bus_recover(void)
 {
 	uint32_t i;
 
 	if (!(g_i2c->ISR & I2C_ISR_BUSY)) {
-		g_i2c->ICR = 0x3F38u;
+		hw_clear_events();
 		return;
 	}
 	g_i2c->CR2 |= I2C_CR2_STOP;
 	for (i = 0u; i < 50u; i++) {
-		if (g_i2c->ISR & I2C_ISR_STOPF)
+		if (g_i2c->ISR & I2C_ISR_STOPF) {
 			break;
+		}
 		(void)ulmk_sleep_ms(1u);
 	}
-	g_i2c->ICR = 0x3F38u;
+	hw_clear_events();
 	if (g_i2c->ISR & I2C_ISR_BUSY) {
 		g_i2c->CR1 &= ~I2C_CR1_PE;
 		(void)ulmk_sleep_ms(1u);
@@ -108,113 +113,70 @@ static int wait_stop_or_nack(void)
 	int ret;
 
 	for (;;) {
-		if (g_i2c->ISR & I2C_ISR_NACKF)
+		if (g_i2c->ISR & I2C_ISR_NACKF) {
 			return check_nack();
+		}
 		if (g_i2c->ISR & I2C_ISR_STOPF) {
 			g_i2c->ICR = I2C_ICR_STOPCF;
 			return ULMK_OK;
 		}
 		ret = wait_ev();
-		if (ret != ULMK_OK)
+		if (ret != ULMK_OK) {
 			return ret;
+		}
 	}
 }
 
-static int i2c_do_write(uint8_t addr7, const uint8_t *data, size_t len)
+static void hw_start(uint8_t addr7, uint8_t len, bool read)
 {
-	uint32_t i;
-	int ret;
-
-	if (len > I2C_XFER_MAX)
-		return ULMK_EINVAL;
-	for (i = 0u; i < len; i++)
-		g_tx_buf[i] = data ? data[i] : 0u;
-
-	g_i2c->ICR = 0x3F38u;
-	if (len == 0u) {
-		g_i2c->CR2 = ((uint32_t)addr7 << 1) | I2C_CR2_START |
-			     I2C_CR2_AUTOEND;
-		ret = wait_stop_or_nack();
-		if (ret != ULMK_OK)
-			i2c_bus_recover();
-		return ret;
-	}
-
-	ret = dma_arm(ULMK_BOARD_DMA_SLOT_I2C_TX, I2C_TXDR_PHYS, g_tx_buf,
-		      len);
-	if (ret != ULMK_OK)
-		return ret;
-	g_i2c->CR2 = ((uint32_t)addr7 << 1) |
+	g_i2c->CR2 = ((uint32_t)addr7 << 1) | (read ? I2C_CR2_RD_WRN : 0u) |
 		     (((uint32_t)len << I2C_CR2_NBYTES_Pos) & I2C_CR2_NBYTES) |
 		     I2C_CR2_START | I2C_CR2_AUTOEND;
-	ret = dma_wait(ULMK_BOARD_DMA_SLOT_I2C_TX, NULL, 0u, I2C_DMA_WAIT_MS);
+}
+
+static int transfer_phase(struct i2c_request *req, bool read)
+{
+	uint8_t len = read ? req->rlen : req->wlen;
+	uint8_t slot = read ? ULMK_BOARD_DMA_SLOT_I2C_RX :
+			      ULMK_BOARD_DMA_SLOT_I2C_TX;
+	uintptr_t reg = read ? I2C_RXDR_PHYS : I2C_TXDR_PHYS;
+	int ret = ULMK_OK;
+
+	hw_clear_events();
+	/* DMA copies through IPC. Only the worker's own buffer goes to M0AR. */
+	if (len) {
+		ret = dma_arm(slot, reg, read ? NULL : req->data, len);
+		if (ret != ULMK_OK) {
+			return ret;
+		}
+	}
+	hw_start(req->addr7, len, read);
+	if (len) {
+		ret = dma_wait(slot, read ? req->data : NULL,
+			       read ? len : 0u, I2C_DMA_WAIT_MS);
+	}
+	if (ret == ULMK_OK) {
+		ret = wait_stop_or_nack();
+	}
 	if (ret != ULMK_OK) {
 		i2c_bus_recover();
-		return ret;
 	}
-	ret = wait_stop_or_nack();
-	if (ret != ULMK_OK)
-		i2c_bus_recover();
 	return ret;
 }
 
-static int i2c_do_read(uint8_t addr7, uint8_t *data, size_t len)
+static void dispatch(const ulmk_msg_t *msg, ulmk_msg_t *reply)
 {
-	uint32_t i;
+	struct i2c_request req;
 	int ret;
 
-	if (!data || len == 0u || len > I2C_XFER_MAX)
-		return ULMK_EINVAL;
-
-	g_i2c->ICR = 0x3F38u;
-	ret = dma_arm(ULMK_BOARD_DMA_SLOT_I2C_RX, I2C_RXDR_PHYS, NULL, len);
-	if (ret != ULMK_OK)
-		return ret;
-	g_i2c->CR2 = ((uint32_t)addr7 << 1) | I2C_CR2_RD_WRN |
-		     (((uint32_t)len << I2C_CR2_NBYTES_Pos) & I2C_CR2_NBYTES) |
-		     I2C_CR2_START | I2C_CR2_AUTOEND;
-	ret = dma_wait(ULMK_BOARD_DMA_SLOT_I2C_RX, g_rx_buf, len,
-		       I2C_DMA_WAIT_MS);
-	if (ret != ULMK_OK) {
-		i2c_bus_recover();
-		return ret;
+	ret = i2c_unpack_request(msg, &req);
+	if (ret == ULMK_OK && msg->label != I2C_MSG_READ) {
+		ret = transfer_phase(&req, false);
 	}
-	ret = wait_stop_or_nack();
-	if (ret != ULMK_OK) {
-		i2c_bus_recover();
-		return ret;
+	if (ret == ULMK_OK && req.rlen) {
+		ret = transfer_phase(&req, true);
 	}
-	for (i = 0u; i < len; i++)
-		data[i] = g_rx_buf[i];
-	return ULMK_OK;
-}
-
-static int i2c_do_writeread(uint8_t addr7, const uint8_t *w, size_t wlen,
-			    uint8_t *r, size_t rlen)
-{
-	int ret;
-
-	if (!w || !r || wlen == 0u || rlen == 0u ||
-	    wlen > I2C_XFER_MAX || rlen > I2C_XFER_MAX)
-		return ULMK_EINVAL;
-
-	ret = i2c_do_write(addr7, w, wlen);
-	if (ret != ULMK_OK)
-		return ret;
-	return i2c_do_read(addr7, r, rlen);
-}
-
-static void pack_reply(ulmk_msg_t *reply, const uint8_t *data, size_t len)
-{
-	size_t i;
-
-	reply->words[2] = 0u;
-	reply->words[3] = 0u;
-	reply->words[4] = 0u;
-	reply->words[5] = 0u;
-	for (i = 0u; i < len && i < I2C_XFER_MAX; i++)
-		reply->words[2u + (i / 4u)] |=
-			(uint32_t)data[i] << ((i % 4u) * 8u);
+	i2c_pack_reply(reply, ret, &req);
 }
 
 static void i2c_server(void *arg)
@@ -222,54 +184,22 @@ static void i2c_server(void *arg)
 	ulmk_msg_t msg;
 	ulmk_msg_t reply;
 	ulmk_tid_t sender;
-	uint8_t wbuf[I2C_XFER_MAX];
-	uint8_t rbuf[I2C_XFER_MAX];
-	size_t wlen;
-	size_t rlen;
-	size_t i;
 
 	(void)arg;
 	g_i2c = ulmk_mem_map((void *)(uintptr_t)ULMK_BOARD_I2C3_BASE,
 			     ULMK_BOARD_I2C_MAP_SIZE,
 			     ULMK_PERM_READ | ULMK_PERM_WRITE, ULMK_MMAP_PERIPH);
-	if (!g_i2c)
+	if (!g_i2c) {
 		return;
+	}
 	i2c_pinmux();
 	i2c_hw_init();
 
 	for (;;) {
-		if (ulmk_ep_recv(g_i2c_eps[0], &msg, &sender) != ULMK_OK)
+		if (ulmk_ep_recv(g_i2c_eps[0], &msg, &sender) != ULMK_OK) {
 			continue;
-		reply.label = 0u;
-		reply.words[0] = (uint32_t)ULMK_EINVAL;
-		reply.words[1] = 0u;
-		if (msg.label == I2C_MSG_PROBE) {
-			reply.words[0] = (uint32_t)i2c_do_write(
-				(uint8_t)msg.words[0], NULL, 0u);
-		} else if (msg.label == I2C_MSG_WRITE) {
-			wlen = (size_t)msg.words[1];
-			for (i = 0u; i < wlen && i < I2C_XFER_MAX; i++)
-				wbuf[i] = (uint8_t)((msg.words[2u + (i / 4u)] >>
-						     ((i % 4u) * 8u)) & 0xFFu);
-			reply.words[0] = (uint32_t)i2c_do_write(
-				(uint8_t)msg.words[0], wbuf, wlen);
-		} else if (msg.label == I2C_MSG_READ) {
-			rlen = (size_t)msg.words[1];
-			reply.words[0] = (uint32_t)i2c_do_read(
-				(uint8_t)msg.words[0], rbuf, rlen);
-			if ((int)(int32_t)reply.words[0] == ULMK_OK)
-				pack_reply(&reply, rbuf, rlen);
-		} else if (msg.label == I2C_MSG_WRITEREAD) {
-			wlen = (size_t)(msg.words[1] & 0xFFu);
-			rlen = (size_t)((msg.words[1] >> 8) & 0xFFu);
-			for (i = 0u; i < wlen && i < 4u; i++)
-				wbuf[i] = (uint8_t)((msg.words[2] >>
-						     (i * 8u)) & 0xFFu);
-			reply.words[0] = (uint32_t)i2c_do_writeread(
-				(uint8_t)msg.words[0], wbuf, wlen, rbuf, rlen);
-			if ((int)(int32_t)reply.words[0] == ULMK_OK)
-				pack_reply(&reply, rbuf, rlen);
 		}
+		dispatch(&msg, &reply);
 		ulmk_ep_reply(sender, &reply);
 	}
 }
