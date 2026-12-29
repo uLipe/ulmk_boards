@@ -16,7 +16,6 @@
 #include "I2c/Std/IfxI2c.h"
 
 #define I2C_STACK		1536u
-#define I2C_XFER_MAX		8u
 #define I2C_NOTIF_PROTO		0u
 #define I2C_SRPN		ULMK_BOARD_IRQ_I2C0_P
 #define I2C_SRC			ULMK_BOARD_SRC_I2C0_P
@@ -90,28 +89,40 @@ static void release_bus(Ifx_I2C *i2c)
 	IfxI2c_clearAllProtocolInterruptSources(i2c);
 }
 
+static int prepare_bus(Ifx_I2C *i2c)
+{
+	if (IfxI2c_busIsFree(i2c) == FALSE) {
+		release_bus(i2c);
+		if (IfxI2c_busIsFree(i2c) == FALSE) {
+			return ULMK_EDEADLK;
+		}
+	}
+
+	IfxI2c_clearAllProtocolInterruptSources(i2c);
+	IfxI2c_clearAllErrorInterruptSources(i2c);
+	return ULMK_OK;
+}
+
+static void write_fifo(Ifx_I2C *i2c, uint32_t packet)
+{
+	IfxI2c_writeFifo(i2c, packet);
+	IfxI2c_clearLastSingleRequestInterruptSource(i2c);
+	IfxI2c_clearSingleRequestInterruptSource(i2c);
+	IfxI2c_clearLastBurstRequestInterruptSource(i2c);
+	IfxI2c_clearBurstRequestInterruptSource(i2c);
+}
+
 static int master_write(Ifx_I2C *i2c, uint8_t addr8, const uint8_t *data,
 			size_t len)
 {
 	int rc;
 
-	if (len > I2C_XFER_MAX)
-		return ULMK_EINVAL;
-	if (IfxI2c_busIsFree(i2c) == FALSE) {
-		release_bus(i2c);
-		if (IfxI2c_busIsFree(i2c) == FALSE)
-			return ULMK_EDEADLK;
+	rc = prepare_bus(i2c);
+	if (rc != ULMK_OK) {
+		return rc;
 	}
-
-	IfxI2c_clearAllProtocolInterruptSources(i2c);
-	IfxI2c_clearAllErrorInterruptSources(i2c);
 	IfxI2c_setTransmitPacketSize(i2c, 1);
-	IfxI2c_writeFifo(i2c, addr8);
-	IfxI2c_clearLastSingleRequestInterruptSource(i2c);
-	IfxI2c_clearSingleRequestInterruptSource(i2c);
-	IfxI2c_clearLastBurstRequestInterruptSource(i2c);
-	IfxI2c_clearBurstRequestInterruptSource(i2c);
-
+	write_fifo(i2c, addr8);
 	rc = wait_protocol(i2c);
 	if (rc != ULMK_OK) {
 		release_bus(i2c);
@@ -155,11 +166,7 @@ static int master_write(Ifx_I2C *i2c, uint8_t addr8, const uint8_t *data,
 					((uint8_t *)&packet)[j] =
 						data[i + j - 1u];
 			}
-			IfxI2c_writeFifo(i2c, packet);
-			IfxI2c_clearLastSingleRequestInterruptSource(i2c);
-			IfxI2c_clearSingleRequestInterruptSource(i2c);
-			IfxI2c_clearLastBurstRequestInterruptSource(i2c);
-			IfxI2c_clearBurstRequestInterruptSource(i2c);
+			write_fifo(i2c, packet);
 		}
 		rc = wait_protocol(i2c);
 		if (rc != ULMK_OK) {
@@ -187,24 +194,14 @@ static int master_read(Ifx_I2C *i2c, uint8_t addr8, uint8_t *data, size_t len)
 	uint32_t packet;
 	int rc;
 
-	if (len > I2C_XFER_MAX)
-		return ULMK_EINVAL;
-	if (IfxI2c_busIsFree(i2c) == FALSE) {
-		release_bus(i2c);
-		if (IfxI2c_busIsFree(i2c) == FALSE)
-			return ULMK_EDEADLK;
+	rc = prepare_bus(i2c);
+	if (rc != ULMK_OK) {
+		return rc;
 	}
-
-	IfxI2c_clearAllProtocolInterruptSources(i2c);
-	IfxI2c_clearAllErrorInterruptSources(i2c);
 	packet = (uint32_t)addr8 | 1u;
 	IfxI2c_setTransmitPacketSize(i2c, 1);
 	IfxI2c_setReceivePacketSize(i2c, (Ifx_SizeT)len);
-	IfxI2c_writeFifo(i2c, packet);
-	IfxI2c_clearLastSingleRequestInterruptSource(i2c);
-	IfxI2c_clearSingleRequestInterruptSource(i2c);
-	IfxI2c_clearLastBurstRequestInterruptSource(i2c);
-	IfxI2c_clearBurstRequestInterruptSource(i2c);
+	write_fifo(i2c, packet);
 
 	rc = wait_protocol(i2c);
 	if (rc != ULMK_OK) {
@@ -286,38 +283,36 @@ static int hw_start(void)
 	return ULMK_OK;
 }
 
-static void unpack_data(const ulmk_msg_t *msg, uint8_t *buf, size_t len)
+static int dispatch(const ulmk_msg_t *msg, ulmk_msg_t *reply)
 {
-	size_t i;
+	uint8_t buf[I2C_XFER_MAX];
+	uint8_t addr8 = (uint8_t)((msg->words[0] & 0x7Fu) << 1);
+	size_t len = msg->words[1];
+	int rc;
 
-	for (i = 0u; i < len && i < 4u; i++)
-		buf[i] = (uint8_t)((msg->words[2] >> (i * 8u)) & 0xFFu);
-	for (; i < len && i < 8u; i++)
-		buf[i] = (uint8_t)((msg->words[3] >> ((i - 4u) * 8u)) & 0xFFu);
-}
-
-static void pack_data(ulmk_msg_t *reply, const uint8_t *buf, size_t len)
-{
-	size_t i;
-
-	reply->words[1] = 0u;
-	reply->words[2] = 0u;
-	for (i = 0u; i < len && i < 4u; i++)
-		reply->words[1] |= (uint32_t)buf[i] << (i * 8u);
-	for (; i < len && i < 8u; i++)
-		reply->words[2] |= (uint32_t)buf[i] << ((i - 4u) * 8u);
+	if (len > I2C_XFER_MAX) {
+		return ULMK_EINVAL;
+	}
+	switch (msg->label) {
+	case I2C_MSG_WRITE:
+		i2c_unpack_bytes(&msg->words[2], buf, len);
+		return master_write(g_i2c, addr8, buf, len);
+	case I2C_MSG_READ:
+		rc = master_read(g_i2c, addr8, buf, len);
+		if (rc > 0) {
+			i2c_pack_bytes(&reply->words[1], buf, (size_t)rc);
+		}
+		return rc;
+	default:
+		return ULMK_EINVAL;
+	}
 }
 
 static void i2c_server(void *arg)
 {
 	i2c_args_t *a = arg;
 	ulmk_msg_t msg;
-	ulmk_msg_t reply;
 	ulmk_tid_t sender;
-	uint8_t buf[I2C_XFER_MAX];
-	uint8_t addr8;
-	size_t len;
-	int rc;
 	int init_rc;
 
 	g_i2c = ulmk_mem_map((void *)(uintptr_t)ULMK_DT_I2C0_BASE,
@@ -329,31 +324,16 @@ static void i2c_server(void *arg)
 	}
 
 	for (;;) {
-		if (ulmk_ep_recv(a->ep, &msg, &sender) != ULMK_OK)
+		ulmk_msg_t reply = {0};
+		int rc = init_rc;
+
+		if (ulmk_ep_recv(a->ep, &msg, &sender) != ULMK_OK) {
 			continue;
-		reply.label = 0u;
-		reply.words[0] = (uint32_t)ULMK_OK;
-		reply.words[1] = 0u;
-		reply.words[2] = 0u;
-		reply.words[3] = 0u;
-
-		addr8 = (uint8_t)((msg.words[0] & 0x7Fu) << 1);
-		len = (size_t)msg.words[1];
-
-		if (init_rc != ULMK_OK) {
-			reply.words[0] = (uint32_t)init_rc;
-		} else if (msg.label == I2C_MSG_WRITE) {
-			unpack_data(&msg, buf, len);
-			rc = master_write(g_i2c, addr8, buf, len);
-			reply.words[0] = (uint32_t)(int32_t)rc;
-		} else if (msg.label == I2C_MSG_READ) {
-			rc = master_read(g_i2c, addr8, buf, len);
-			reply.words[0] = (uint32_t)(int32_t)rc;
-			if (rc > 0)
-				pack_data(&reply, buf, (size_t)rc);
-		} else {
-			reply.words[0] = (uint32_t)(int32_t)ULMK_EINVAL;
 		}
+		if (rc == ULMK_OK) {
+			rc = dispatch(&msg, &reply);
+		}
+		reply.words[0] = (uint32_t)rc;
 		ulmk_ep_reply(sender, &reply);
 	}
 }
