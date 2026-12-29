@@ -4,54 +4,50 @@
 
 [All boards](../../../README.md) · [First project](../../README.md) · [SMP tutorial](../../components/README.md#one-kernel-on-three-cores) · [Silicon checks](../../scripts/README.md)
 
-Asymmetric multiprocessing (AMP) with `SMP=0 DUAL=1` selects two
+Asymmetric multiprocessing (AMP) with `-DPROFILE=DUAL-UP` selects two
 single-core (UP) images. CPU0 boots the board, owns the
 console and starts CPU2. CPU1 stays parked. CPU2 has its own kernel,
 MPU, tick, root thread, IRQ driver and unprivileged echo service. It is
 physical CPU2 but logical CPU0 in its own kernel. This is a cold-start
 test, not an SMP secondary boot or a live attach.
 
-![CPU0 and CPU2 exchange requests and replies through shared DSPR2 and STM2 interrupts. CPU2 calls a local echo service over IPC; CPU1 stays parked.](../../../docs/assets/diagrams/dual.en.png)
-
-[Draw.io source](../../../docs/assets/diagrams/dual.en.drawio)
+AMP-R2 uses GPSR21 and GPSR01 for both directions. The
+[original diagram](../../../docs/assets/diagrams/dual.en.drawio) and
+historical captures below describe the previous STM2 doorbells.
 
 Only the message crosses kernels. CPU2 owns the service endpoint and
-the bridge owns its IRQ notification. Neither handle is meaningful on CPU0.
+the GPSR server owns its IRQ notification. Neither handle is meaningful on CPU0.
 
 ## Build and inspect the images without hardware
 
-The build starts in **`ulmk_assymetric/ports/tc275`**, not here. The port
-reuses the bare-metal host, loader, virtqueues, direct echoes, RPC tickets
-and local IPC baseline. This [Makefile](Makefile) builds the second SDK;
-the board profile adds the dual-only handshake. Only the bare-metal
-profiles exercise streaming.
-
-Use sibling checkouts of `ulmk`, `ulmk_assymetric` and `ulmk_boards`,
-the [TC27D iLLD dependency](../../deps/README.md) and the `ulipe-microkernel:dev`
-image. The TriCore port must support `ULMK_TRICORE_BOOT_CPU` in startup,
-IRQ exit, CPU ID and tick routing. Run from `ulmk_assymetric`:
+From `ulmk_assymetric` with sibling `ulmk` and `ulmk_boards` checkouts
+and the [iLLD dependency](../../deps/README.md) installed, use the
+[BSP CMake project](../CMakeLists.txt). Each profile builds a host SDK;
+DUAL-UP builds a separate CPU2 SDK as well.
 
 ```sh
-set -eu
 build_gate() {
   docker run --rm --user "$(id -u):$(id -g)" \
     -v "$PWD:/amp" -v "$(realpath ../ulmk):/workspace:ro" \
     -v "$(realpath ../ulmk_boards/tc275_lite):/board:ro" \
-    -w /amp ulipe-microkernel:dev \
-    make -s -C ports/tc275 "SMP=$1" "DUAL=$2" clean run
+    -w /amp ulipe-microkernel:dev bash -ec '
+      cmake -S /board/amp -B "build/tc275/$1" -G Ninja -DPROFILE="$1"
+      cmake --build "build/tc275/$1"
+    ' sh "$1"
 }
-build_gate 0 1
+build_gate UP
+build_gate SMP2
+build_gate DUAL-UP
 ```
 
-`run` builds and checks the ELFs; it does not access the board. The
-dual artifacts live in `ports/tc275/build-dual/`. **Only `host.elf` is
-flashable**. It includes the original BMHD and the stripped CPU2
+Preflight does not flash the board. Flash only
+`build/tc275/DUAL-UP/host.elf`. It includes the BMHD and stripped
 `payload.elf`. `cpu2.elf` retains symbols for inspection. The host
 preflight checks the loader windows, BMHD, PFlash budget and embedded
 bytes. [verify_dual.py](verify_dual.py) additionally checks the CPU2 compile flags,
 startup guard, CSA segment calculation, logical IRQ slot, STM1 selection,
 strong local watchdog/EndInit hooks, privilege placement and RAM bounds.
-The build rejects `SMP=1 DUAL=1`: the SMP host would need STM1.
+An SMP host would need STM1, which is reserved for CPU2 here.
 
 ## Trace ownership during boot
 
@@ -65,7 +61,7 @@ The code has different addresses for the loader and the executing CPU:
 | CPU2 code, RX | `0x50100000` | `0xc0000000` | 32 KiB |
 | CPU2 private DSPR, RW | `0x50008000` | `0x50008000` | 64 KiB |
 | Shared DSPR2 | `0x50018000` | `0x50018000` | 16 KiB |
-| Driver STM2 slice, TIM0 through ISCR | `0xf0000210` | `0xf0000210` | 56 B |
+| STM2 timebase, mapped read-only | `0xf0000210` | `0xf0000210` | 56 B host, 8 B remote |
 
 CPU0 checks that CPU2 is halted and the required lines are idle, removes
 STM1 from its root's resource mask, initializes scratchpad ECC and loads
@@ -88,15 +84,14 @@ BMHD, PFlash execution slot or second flash operation is needed.
 |---|---|---|---|
 | Host tick | STM0 CMP0 | `0xf0038490` | CPU0 / 2 |
 | Remote tick | STM1 CMP0 | `0xf0038498` | CPU2 / 2 |
-| Request | STM2 CMP0 SR0 | `0xf00384a0` | CPU2 / 10 |
-| Boot ready and replies | STM2 CMP1 SR1 | `0xf00384a4` | CPU0 / 10 |
+| Request | GPSR21 | `0xf0039044` | CPU2 / 10 |
+| Boot ready and replies | GPSR01 | `0xf0039004` | CPU0 / 10 |
 
 On TC27D the STM1 **base is `0xf0000100`**, CMP0 is `0xf0000130`.
-The tick rewrites the entire STM1 ICR, so a second compare on STM1
-would not be independent. Instead, only one side owns STM2 at a time:
-the receiver clears its compare and acknowledges its IRQ before a new
-one-shot can be armed. Both directions use a 5,000-tick (50 µs) lead.
-Neither driver needs an SRC mapping, IRQ attach or a polling loop.
+Both roots create a [GPSR server](../../drivers/gpsr/include/gpsr.h) for
+one client. Only this driver binds the RX line and requests a privileged
+SETR on the opposite line. Neither bridge needs a router mapping, IRQ
+capability, IRQ attach or a polling loop. STM2 measures elapsed time only.
 
 ### Handshake and echo
 
@@ -105,13 +100,13 @@ The [shared definitions](_dual.h) specify the ready marker `0x554c4d32`
 and the queue area of 8192 bytes.
 
 1. CPU0 starts its tick and sleeps 1,500 ms to allow UART capture after
-   reset. Its driver binds and enables SR1, maps the two resources, sets
+   reset. Its server binds and enables GPSR01. The transport maps the two resources, sets
    the host-armed word at `0x5001bffc` and waits up to 3 s on a notification.
 2. CPU2 starts its own tick. Its root creates the echo endpoint, a
-   `ULMK_CAP_NONE` service and the bridge driver. The bridge binds and
-   enables SR0, completes two `ulmk_sleep_ms(1000)` calls and checks the
+   `ULMK_CAP_NONE` service, bridge and GPSR server. The bridge opens
+   GPSR21, completes two `ulmk_sleep_ms(1000)` calls and checks the
    host-armed word once. If CPU0 is late, CPU2 fails closed; no retry.
-   CPU2 publishes progress at `0x5001bfc0` and signals SR1. The host
+   CPU2 publishes progress at `0x5001bfc0` and signals GPSR01. The host
    requires the notification, ready marker, two wakes, 1.9–2.5 s elapsed
    on STM2 and zero initial calls before issuing HELLO.
 3. After HELLO/OFFER/READY, CPU0 runs its local IPC baseline and sends
@@ -122,8 +117,8 @@ and the queue area of 8192 bytes.
    before returning the response. CPU0 checks every echo, all 256 local
    calls, IRQ shutdown and the final CPU0 IPC rendezvous.
 
-If `DUAL: wait=` appears, inspect `stage`, `sleeps`, `calls` and `ICR`
-before looking at the payload. Two wakes alone do not prove that SR1
+If `DUAL: wait=` appears, inspect `stage`, `sleeps` and `calls`
+before looking at the payload. Two wakes alone do not prove that GPSR01
 reached CPU0. A call-count mismatch after READY points to the exchange
 or local IPC phase.
 
@@ -149,18 +144,15 @@ export ULMK_HIL_SERIAL=/dev/ttyUSB1
 
 capture() {
   bash ../ulmk_boards/tc275_lite/scripts/hil-serial-capture.sh \
-    "$PWD/ports/tc275/$1/host.elf" "AMP_TC275: PASS host=$2 remote=CPU2" 12
+    "$PWD/build/tc275/$1/host.elf" "AMP_TC275: PASS host=$1 remote=CPU2" 12
 }
 
-build_gate 0 0
-build_gate 1 0
-build_gate 0 1
-capture build UP
-capture build-smp SMP2
-capture build-dual DUAL-UP
+for p in UP SMP2 DUAL-UP; do capture "$p" || exit 1; done
 ```
 
 ## Interpret the recorded HIL run of 2026-12-28
+
+With GPSR, CPU2 completed two sleeps and 256 local calls. Median RPC RTT was 180.06 µs. The historical capture below predates GPSR.
 
 The recorded setup used 272 CSAs on CPU0 and 128 on CPU2. The silicon suite
 passed 15/15 UP and 17/17 SMP before the three AMP captures. The following

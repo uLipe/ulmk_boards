@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: MIT */
+/* Only the trusted loader and board hooks join the kernel's execute range. */
+.kernel_text : ALIGN(32) {
+	_ulmk_kernel_text_start = .;
+	*boot.c.obj(.text .text.* .rodata .rodata.*)
+	*libamp_host.a:elf.c.obj(.text .text.* .rodata .rodata.*)
+	*libulmk_board.a:route.c.obj(.text .text.*)
+	*libulmk_board.a:board_init.c.obj(.text .text.* .rodata .rodata.*)
+	*(.text.board_wdt_early .text._ulmk_cpu1_start)
+	*libulmk_kernel.a:(.text .text.* .rodata.* .rodata)
+	. = ALIGN(ULMK_MPU_ALIGN);
+	_ulmk_kernel_text_end = .;
+	_ulmk_kernel_exec_end = .;
+} > KERNEL_FLASH

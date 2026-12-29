@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+set(topology "${CMAKE_CURRENT_SOURCE_DIR}/topology.dts")
+set(cpus "0")
+set(smp 0)
+if("${PROFILE}" STREQUAL "SMP2")
+	set(cpus "0 1")
+	set(smp 1)
+elseif("${PROFILE}" STREQUAL "DUAL-UP")
+	set(topology "${dual}/topology.dts")
+elseif(NOT "${PROFILE}" STREQUAL "UP")
+	message(FATAL_ERROR "PROFILE must be UP, SMP2 or DUAL-UP")
+endif()
+math(EXPR cores "1 + ${smp}")
+
+set(board "${out}/board")
+set(generator "${AMP}/tools/gen_amp.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${generator}"
+	"${BSP}/dts/board.dts" "${topology}" topology.dts resources.dtsi)
+file(READ "${BSP}/dts/board.dts" inventory)
+file(READ "${topology}" peer)
+string(REPLACE "amp,host-cpus = <0>;" "amp,host-cpus = <${cpus}>;" peer "${peer}")
+file(CONFIGURE OUTPUT "${out}/topology.dts" CONTENT "${peer}" @ONLY)
+string(APPEND inventory "\n/ { amp,host-cpus = <${cpus}>; };\n")
+file(CONFIGURE OUTPUT "${out}/host.dts" CONTENT "${inventory}" @ONLY)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${generator}" "${out}/topology.dts"
+	"${out}/amp_topology.h" --host-dts "${out}/host.dts" COMMAND_ERROR_IS_FATAL ANY)
+
+# The validation above sees the original host reservations, not the new mappings.
+file(READ resources.dtsi resources)
+file(CONFIGURE OUTPUT "${board}/dts/board.dts" CONTENT "${inventory}${resources}" @ONLY)
+foreach(input IN ITEMS board_config.h memory.ld bmhd.ld.in board_smp.h board_wdt_early.S)
+	configure_file("${BSP}/${input}" "${board}/${input}" COPYONLY)
+endforeach()
+configure_file(board.cmake "${board}/board.cmake" COPYONLY)
+configure_file(kernel_text.ld.in "${board}/kernel_text.ld.in" COPYONLY)

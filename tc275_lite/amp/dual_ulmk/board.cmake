@@ -6,3 +6,4 @@ set(ULMK_BOARD_CFLAGS
 	"-DULMK_TRICORE_BOOT_CPU=2"
 	"-DULMK_ARCH_NUM_CPU=1")
 set(ULMK_BOARD_SOURCES local_init.c ../../board_printk_stub.c)
+include("${CMAKE_CURRENT_LIST_DIR}/../../drivers/gpsr/gpsr.cmake")

@@ -29,11 +29,11 @@
 
 		timer@f0000100 { ulmk,name = "STM1"; reg = <0xf0000100 0x100>; };
 		src@f0038000 { ulmk,name = "SRC"; reg = <0xf0038000 0x2000>; };
-		doorbell@f0000210 {
-			ulmk,name = "AMP_KICK";
+		timer@f0000210 {
+			ulmk,name = "AMP_TIME";
 			ulmk,id = <1>;
 			ulmk,kind = "mmio";
-			reg = <0xf0000210 0x38>;
+			reg = <0xf0000210 8>;
 		};
 	};
 };

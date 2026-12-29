@@ -32,6 +32,9 @@ def check_remote(out, nm, require):
     csa = nm["_ulmk_csa_pool_start"][0]
     end = nm["_ulmk_csa_pool_end"][0]
     pool = nm["_ulmk_user_pool_start"][0]
+    for name in ("service_ep", "gpsr_eps"):
+        require(nm["_ulmk_user_ram_start"][0] <= nm[name][0] < pool,
+                f"{name} outside CPU2 userspace data (check LTO section flags)")
     require(0x50008000 <= csa < end <= pool and not csa % 64 and end - csa == 8192,
             "bad global DSPR2 CSA pool")
     require(nm["_ulmk_user_pool_end"][0] == 0x50018000 and pool <= 0x50014000,

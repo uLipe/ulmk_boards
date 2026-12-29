@@ -4,50 +4,46 @@
 
 [Todas as placas](../../../README.pt-BR.md) · [Primeiro projeto](../../README.pt-BR.md) · [Tutorial SMP](../../components/README.pt-BR.md#um-kernel-em-três-núcleos) · [Verificações em silício](../../scripts/README.pt-BR.md)
 
-O multiprocessamento assimétrico (AMP) com `SMP=0 DUAL=1` seleciona
+O multiprocessamento assimétrico (AMP) com `-DPROFILE=DUAL-UP` seleciona
 duas imagens de núcleo único (UP). A CPU0 inicializa a placa, controla o
 console e inicia a CPU2. A CPU1 permanece parada. A CPU2 tem seu próprio
 kernel, MPU, tick, thread raiz, driver de IRQ e serviço de eco sem privilégios.
 É a CPU2 física, mas a CPU0 lógica do seu kernel. O teste parte do zero;
 não é a partida de um núcleo secundário SMP nem uma conexão a quente.
 
-![CPU0 e CPU2 trocam requisições e respostas pela DSPR2 compartilhada e por interrupções de STM2. A CPU2 chama um serviço local de eco por IPC; a CPU1 fica parada.](../../../docs/assets/diagrams/dual.pt-BR.png)
-
-[Fonte Draw.io](../../../docs/assets/diagrams/dual.pt-BR.drawio)
+O AMP-R2 usa GPSR21 e GPSR01 nos dois sentidos. O
+[diagrama original](../../../docs/assets/diagrams/dual.pt-BR.drawio)
+e as capturas históricas abaixo descrevem as antigas doorbells por STM2.
 
 Só a mensagem atravessa a fronteira entre kernels. O endpoint do serviço
-pertence à CPU2 e a notificação de IRQ pertence à ponte. Nenhum desses
+pertence à CPU2 e a notificação de IRQ pertence ao servidor GPSR. Nenhum desses
 identificadores tem significado na CPU0.
 
 ## Compilar e inspecionar as imagens sem hardware
 
-A compilação começa em **`ulmk_assymetric/ports/tc275`**, não aqui. O
-port reutiliza o host, o carregador, as virtqueues, os ecos diretos, os
-tíquetes de RPC e a referência de IPC local do perfil bare-metal. Este
-[Makefile](Makefile) compila o segundo SDK; o perfil da placa acrescenta
-o protocolo de partida dual. Só os perfis bare-metal exercitam streaming.
-
-Use os checkouts vizinhos `ulmk`, `ulmk_assymetric` e `ulmk_boards`,
-a [dependência iLLD TC27D](../../deps/README.pt-BR.md) e a imagem
-`ulipe-microkernel:dev`. O port TriCore precisa suportar
-`ULMK_TRICORE_BOOT_CPU` na partida, na saída de IRQ, na identificação
-da CPU e no roteamento do tick. Execute em `ulmk_assymetric`:
+Na raiz de `ulmk_assymetric`, com `ulmk` e `ulmk_boards` ao lado e
+a [dependência iLLD](../../deps/README.pt-BR.md) instalada, use o
+[projeto CMake do BSP](../CMakeLists.txt). Cada perfil gera um SDK do
+host; DUAL-UP gera outro para a CPU2.
 
 ```sh
-set -eu
 build_gate() {
   docker run --rm --user "$(id -u):$(id -g)" \
     -v "$PWD:/amp" -v "$(realpath ../ulmk):/workspace:ro" \
     -v "$(realpath ../ulmk_boards/tc275_lite):/board:ro" \
-    -w /amp ulipe-microkernel:dev \
-    make -s -C ports/tc275 "SMP=$1" "DUAL=$2" clean run
+    -w /amp ulipe-microkernel:dev bash -ec '
+      cmake -S /board/amp -B "build/tc275/$1" -G Ninja -DPROFILE="$1"
+      cmake --build "build/tc275/$1"
+    ' sh "$1"
 }
-build_gate 0 1
+build_gate UP
+build_gate SMP2
+build_gate DUAL-UP
 ```
 
-`run` compila e verifica os ELFs sem acessar a placa. Os artefatos ficam
-em `ports/tc275/build-dual/`. **Grave somente `host.elf`**. Ele inclui o
-BMHD original e `payload.elf`, a imagem da CPU2 sem símbolos. `cpu2.elf`
+Os testes de pré-validação não gravam a placa. Grave somente
+`build/tc275/DUAL-UP/host.elf`. Ele contém o BMHD e a imagem reduzida
+`payload.elf`, a imagem da CPU2 sem símbolos. `cpu2.elf`
 mantém os símbolos para inspeção. A verificação do host confere janelas
 do carregador, BMHD, espaço na PFlash e bytes incorporados.
 [verify_dual.py](verify_dual.py) também confere opções de compilação da
@@ -68,7 +64,7 @@ O carregador e a CPU que executa o código enxergam endereços diferentes:
 | Código da CPU2, RX | `0x50100000` | `0xc0000000` | 32 KiB |
 | DSPR privada da CPU2, RW | `0x50008000` | `0x50008000` | 64 KiB |
 | DSPR2 compartilhada | `0x50018000` | `0x50018000` | 16 KiB |
-| Faixa de STM2 do driver, de TIM0 a ISCR | `0xf0000210` | `0xf0000210` | 56 B |
+| Base de tempo STM2, somente leitura | `0xf0000210` | `0xf0000210` | 56 B host, 8 B remoto |
 
 A CPU0 confere se a CPU2 está parada e as linhas necessárias estão
 ociosas, remove STM1 da máscara de recursos da raiz, inicializa o ECC das
@@ -93,15 +89,14 @@ execução na PFlash nem uma segunda gravação.
 |---|---|---|---|
 | Tick do host | STM0 CMP0 | `0xf0038490` | CPU0 / 2 |
 | Tick remoto | STM1 CMP0 | `0xf0038498` | CPU2 / 2 |
-| Requisição | STM2 CMP0 SR0 | `0xf00384a0` | CPU2 / 10 |
-| Prontidão no boot e respostas | STM2 CMP1 SR1 | `0xf00384a4` | CPU0 / 10 |
+| Requisição | GPSR21 | `0xf0039044` | CPU2 / 10 |
+| Prontidão no boot e respostas | GPSR01 | `0xf0039004` | CPU0 / 10 |
 
 No TC27D a **base de STM1 é `0xf0000100`** e CMP0 fica em `0xf0000130`.
-O tick reescreve todo o ICR de STM1, então um segundo comparador em STM1
-não seria independente. Em STM2, apenas um lado assume o controle por vez:
-o receptor limpa a comparação e reconhece a IRQ antes de armar outro
-disparo único. Os dois sentidos usam antecedência de 5.000 ticks (50 µs).
-Nenhum driver exige mapeamento de SRC, attach de IRQ ou laço de consulta.
+Cada raiz cria um [servidor GPSR](../../drivers/gpsr/include/gpsr.h) para
+um cliente. Só esse driver vincula a linha RX e solicita o SETR privilegiado
+na linha oposta. Nenhuma ponte precisa mapear o roteador, ter capability de
+IRQ, usar IRQ attach ou fazer polling. STM2 serve apenas para medir tempo.
 
 ### Protocolo de partida e eco
 
@@ -110,15 +105,15 @@ Leia [dual_host.c](dual_host.c) junto com [remote.c](remote.c). As
 `0x554c4d32` e a área de filas de 8192 bytes.
 
 1. A CPU0 inicia o tick e dorme 1.500 ms para permitir a captura UART após
-   o reset. Seu driver vincula e habilita SR1, mapeia os dois recursos,
+   o reset. O servidor vincula e habilita GPSR01. O transporte mapeia os dois recursos,
    indica que o host está armado em `0x5001bffc` e aguarda uma notificação
    por até 3 s.
 2. A CPU2 inicia seu tick. A raiz cria o endpoint de eco, o serviço com
-   `ULMK_CAP_NONE` e o driver da ponte. A ponte vincula e habilita SR0,
+   `ULMK_CAP_NONE`, a ponte e o servidor GPSR. A ponte abre GPSR21,
    conclui duas chamadas `ulmk_sleep_ms(1000)` e verifica uma vez o
    indicador do host. Se a CPU0 se atrasar, a CPU2 interrompe a operação
    sem nova tentativa. A CPU2 publica o progresso em `0x5001bfc0` e
-   sinaliza SR1. Antes de enviar HELLO, o host exige a notificação, o
+   sinaliza GPSR01. Antes de enviar HELLO, o host exige a notificação, o
    marcador de prontidão, dois despertares, 1,9–2,5 s decorridos em STM2
    e nenhuma chamada inicial.
 3. Após HELLO/OFFER/READY, a CPU0 mede seu IPC local e envia ao serviço 0
@@ -129,8 +124,8 @@ Leia [dual_host.c](dual_host.c) junto com [remote.c](remote.c). As
    A CPU0 verifica cada eco, as 256 chamadas locais, o desligamento das
    IRQs e o último encontro de IPC na CPU0.
 
-Se aparecer `DUAL: wait=`, inspecione `stage`, `sleeps`, `calls` e `ICR`
-antes de analisar os dados. Dois despertares não provam que SR1 chegou
+Se aparecer `DUAL: wait=`, inspecione `stage`, `sleeps` e `calls`
+antes de analisar os dados. Dois despertares não provam que GPSR01 chegou
 à CPU0. Uma divergência na contagem após READY aponta para a fase de
 troca de mensagens ou de IPC local.
 
@@ -157,18 +152,15 @@ export ULMK_HIL_SERIAL=/dev/ttyUSB1
 
 capture() {
   bash ../ulmk_boards/tc275_lite/scripts/hil-serial-capture.sh \
-    "$PWD/ports/tc275/$1/host.elf" "AMP_TC275: PASS host=$2 remote=CPU2" 12
+    "$PWD/build/tc275/$1/host.elf" "AMP_TC275: PASS host=$1 remote=CPU2" 12
 }
 
-build_gate 0 0
-build_gate 1 0
-build_gate 0 1
-capture build UP
-capture build-smp SMP2
-capture build-dual DUAL-UP
+for p in UP SMP2 DUAL-UP; do capture "$p" || exit 1; done
 ```
 
 ## Interpretar o HIL registrado em 2026-12-28
+
+Com GPSR, a CPU2 completou 2 esperas e 256 chamadas locais. O RTT mediano de RPC foi 180,06 µs. O ensaio histórico a seguir é anterior ao GPSR.
 
 A configuração registrada usou 272 CSAs na CPU0 e 128 na CPU2. A suíte
 em silício passou em 15/15 casos UP e 17/17 SMP antes das três capturas

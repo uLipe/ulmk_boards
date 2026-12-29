@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT
+/dts-v1/;
+
+/* TC275 Lite cold boot: CPU0 UP host; CPU1 parked; CPU2 bare metal. */
+/ {
+	compatible = "ulmk,amp-v1";
+	amp,port = "tc275";
+	amp,host-compatible = "infineon,tc275-lite";
+	amp,cpu-count = <3>;
+	amp,host-cpus = <0>;
+
+	/* Restrict AMP allocations to DSPR2 and PSPR2. */
+	amp,memory = <0x50000000 0x1e000>, <0x50100000 0x8000>;
+	amp,aliases = <0xa0000000 0x80000000 0x400000>,
+		      <0xb0000000 0x90000000 0x8000>;
+
+	/* tc275_lite reserves secondary CSA and stacks even for a UP host. */
+	amp,host-kernel = <0x80000000 0x400000>, <0x70000000 0x1c000>,
+			  <0x60000000 0x6000>, <0x50000000 0x6000>;
+	amp,host-shared = <0x90000000 0x8000>;
+	amp,host-heap = <0x60008000 0x10000>;
+
+	peer-0 {
+		amp,id = <1>;
+		amp,cpu = <2>;
+		amp,cache = "uncached";
+		amp,doorbell = <0xf0039044>; /* GPSR21 -> CPU2; GPSR01 -> CPU0 */
+		amp,irq = <10>;
+		amp,aliases = <0xc0000000 0x50100000 0x8000>,
+			      <0xd0000000 0x50000000 0x1e000>;
+
+		amp,code = <0 0x50100000 0xc0000000 0x8000>;
+		amp,data = <1 0x50008000 0xd0008000 0x10000>;
+		amp,shared = <2 0x50018000 0x50018000 0x4000>;
+	};
+};

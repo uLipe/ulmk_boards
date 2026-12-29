@@ -3,15 +3,12 @@
 #include <ulmk/config.h>
 #include <ulmk/platform.h>
 #include <ulmk_assymetric.h>
+#include <gpsr.h>
 #include "_dual.h"
 
 #define MAP_RW		(ULMK_PERM_READ | ULMK_PERM_WRITE)
-#define STM2_REG(off)	(*(volatile uint32_t *)(ULMK_DT_AMP_KICK_BASE + (off)))
-#define TIM0		STM2_REG(0x00u)
-#define CMP1		STM2_REG(0x24u)
-#define CMCON		STM2_REG(0x28u)
-#define ICR		STM2_REG(0x2cu)
-#define ISCR		STM2_REG(0x30u)
+#define TIM0		(*(const volatile uint32_t *)ULMK_DT_AMP_TIME_BASE)
+#define START_BRIDGE	(1u << 1)
 
 _Static_assert(ULMK_TRICORE_BOOT_CPU == 2 && ULMK_ARCH_NUM_CPU == 1 &&
 	       !ULMK_CONFIG_ENABLE_SMP && !ULMK_CONFIG_IRQ_ATTACH &&
@@ -25,8 +22,8 @@ _Static_assert(ULMK_DT_KERNEL_FLASH_BASE == AMP_PEER_0_CODE_REMOTE_BASE &&
 	       ULMK_DT_KERNEL_RAM_SIZE == AMP_PEER_0_DATA_SIZE &&
 	       ULMK_DT_SHARED_RAM_BASE == AMP_PEER_0_SHARED_REMOTE_BASE &&
 	       ULMK_DT_SHARED_RAM_SIZE == AMP_PEER_0_SHARED_SIZE &&
-	       ULMK_DT_AMP_KICK_BASE == 0xf0000210u &&
-	       ULMK_DT_AMP_KICK_SIZE == 0x38u && ULMK_RESOURCE_MASK == 3u,
+	       ULMK_DT_AMP_TIME_BASE == 0xf0000210u &&
+	       ULMK_DT_AMP_TIME_SIZE == 8u && ULMK_RESOURCE_MASK == 3u,
 	       "remote inventory must expose only shared DSPR2 and STM2 slice");
 _Static_assert(ULMK_MSG_WORDS == AMP_WORDS, "incompatible IPC payload");
 
@@ -108,13 +105,10 @@ static int exchange(struct amp_link *link, void *ring)
 	return rc == AMP_OK ? amp_send(link, &msg) : rc;
 }
 
-/* Only the current sender arms STM2. STM1 ICR belongs to the kernel tick. */
-static void signal_host(void)
+static int signal_host(void)
 {
 	__asm__ volatile("dsync" ::: "memory");
-	ISCR = DUAL_CMP1_CLEAR;
-	CMP1 = TIM0 + STM_LEAD;
-	ICR = DUAL_CMP1_SR1;
+	return gpsr_kick(GPSR_CPU0_CPU2) == ULMK_OK ? AMP_OK : AMP_IO;
 }
 
 static int start_irq(ulmk_notif_t events)
@@ -122,18 +116,15 @@ static int start_irq(ulmk_notif_t events)
 	uint32_t start;
 	uint32_t i;
 
-	if (events == ULMK_NOTIF_INVALID ||
-	    !ulmk_mem_map_resource(ULMK_RESOURCE_ID_AMP_KICK, MAP_RW) ||
-	    ulmk_irq_bind_hw(AMP_PEER_0_IRQ, events, 0, AMP_PEER_0_DOORBELL) != ULMK_OK ||
-	    ulmk_irq_enable(AMP_PEER_0_IRQ) != ULMK_OK) {
+	if (!ulmk_mem_map_resource(ULMK_RESOURCE_ID_AMP_TIME, ULMK_PERM_READ) ||
+	    gpsr_open(GPSR_CPU0_CPU2, events) != ULMK_OK) {
 		return AMP_IO;
 	}
 	DUAL_PROGRESS->stage = 2;
-	CMCON = DUAL_CMCON;
 	start = TIM0;
 	/*
 	 * Host root delays 1.5 s for serial capture. Require two tick-driven
-	 * wakes and a bound SR1 before sending the only boot notification.
+	 * wakes and a bound GPSR01 before sending the only boot notification.
 	 */
 	for (i = 1; i <= 2; i++) {
 		if (ulmk_sleep_ms(1000) != ULMK_OK) {
@@ -146,40 +137,36 @@ static int start_irq(ulmk_notif_t events)
 		return AMP_OFFLINE;
 	}
 	DUAL_PROGRESS->stage = DUAL_READY;
-	signal_host();
-	return AMP_OK;
+	return signal_host();
 }
 
 static void bridge(void *arg)
 {
 	struct amp_link link = { 0 };
-	ulmk_notif_t events;
+	ulmk_notif_t events = (ulmk_notif_t)arg;
 	uint32_t bits;
 	void *ring;
 	int rc;
 
-	(void)arg;
+	if (ulmk_notif_wait(events, START_BRIDGE, &bits) != ULMK_OK ||
+	    bits != START_BRIDGE) {
+		ulmk_thread_exit();
+	}
 	ring = ulmk_mem_map_resource(ULMK_RESOURCE_ID_SHARED_RAM, MAP_RW);
 	if (!ring || ulmk_cpu_id() != 0) {
 		ulmk_thread_exit();
 	}
 	DUAL_PROGRESS->stage = 1;
-	events = ulmk_notif_create();
 	rc = start_irq(events);
 	while (rc == AMP_OK) {
-		if (ulmk_notif_wait(events, 1, &bits) != ULMK_OK || bits != 1) {
+		if (ulmk_notif_wait(events, GPSR_RX, &bits) != ULMK_OK || bits != GPSR_RX) {
 			rc = AMP_IO;
 			break;
 		}
-		ICR = 0;
-		ISCR = 1u;
-		if (ulmk_irq_ack(AMP_PEER_0_IRQ) != ULMK_OK) {
-			rc = AMP_IO;
-			break;
-		}
+		__asm__ volatile("dsync" ::: "memory");
 		rc = exchange(&link, ring);
 		if (rc == AMP_OK) {
-			signal_host();
+			rc = signal_host();
 		}
 	}
 	DUAL_PROGRESS->stage = (uint32_t)rc;
@@ -193,21 +180,30 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 		.name = "echo", .entry = echo_service, .priority = 3u,
 		.stack_size = 2048u, .privilege = ULMK_PRIV_USER, .caps = ULMK_CAP_NONE
 	};
-	const ulmk_thread_attr_t driver = {
+	ulmk_thread_attr_t driver = {
 		.name = "amp2", .entry = bridge, .priority = 2u, .stack_size = 4096u,
 		.privilege = ULMK_PRIV_DRIVER,
-		.caps = ULMK_CAP_IRQ | ULMK_CAP_MAP_SHARED | ULMK_CAP_MAP_PERIPH,
+		.caps = ULMK_CAP_MAP_SHARED | ULMK_CAP_MAP_PERIPH,
 		.resource_mask = ULMK_RESOURCE_MASK
 	};
+	ulmk_notif_t events;
+	ulmk_tid_t client;
 
 	if (info->resource_mask != ULMK_RESOURCE_MASK || ulmk_cpu_id() != 0) {
 		ulmk_thread_exit();
 	}
 	ulmk_tick_start();
 	service_ep = ulmk_ep_create();
-	if (service_ep == ULMK_EP_INVALID ||
-	    ulmk_thread_create(&service) == ULMK_TID_INVALID ||
-	    ulmk_thread_create(&driver) == ULMK_TID_INVALID) {
+	events = ulmk_notif_create();
+	if (service_ep == ULMK_EP_INVALID || events == ULMK_NOTIF_INVALID ||
+	    ulmk_thread_create(&service) == ULMK_TID_INVALID) {
+		ulmk_thread_exit();
+	}
+	driver.arg = (void *)events;
+	client = ulmk_thread_create(&driver);
+	if (client == ULMK_TID_INVALID ||
+	    gpsr_init(GPSR_CPU0_CPU2, client) == ULMK_TID_INVALID ||
+	    ulmk_notif_signal(events, START_BRIDGE) != ULMK_OK) {
 		ulmk_thread_exit();
 	}
 	ulmk_thread_exit();

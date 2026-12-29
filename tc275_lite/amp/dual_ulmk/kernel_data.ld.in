@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: MIT */
+/* CPU0 already wrote initialized data directly to DSPR2. */
+__ulmk_kernel_data_load = LOADADDR(.kernel_data);
+.kernel_data : ALIGN(ULMK_MPU_ALIGN) {
+	_ulmk_kernel_data_start = .;
+	*libulmk_kernel.a:(.data.* .data .sdata .sdata.*)
+	. = ALIGN(4);
+	_ulmk_kernel_data_end = .;
+} > KERNEL_RAM :ram
+
+.kernel_bss (NOLOAD) : ALIGN(4) {
+	_ulmk_kernel_bss_start = .;
+	*libulmk_kernel.a:(.bss.* .bss .sbss .sbss.* COMMON)
+	. = ALIGN(4);
+	_ulmk_kernel_bss_end = .;
+} > KERNEL_RAM

@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: MIT */
+/* Subsequent PSPR sections inherit :code up to the first DSPR section. */
+.startup : {
+	KEEP(*(.text._start))
+	_ulmk_kernel_exec_start = .;
+} > KERNEL_FLASH :code
+
+.trap_table : ALIGN(256) {
+	_ulmk_trap_table = .;
+	KEEP(*(.trap_table))
+} > KERNEL_FLASH
+
+.int_table : ALIGN(256) {
+	_ulmk_int_table = .;
+	KEEP(*(.int_table))
+} > KERNEL_FLASH

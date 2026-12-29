@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: MIT */
+.kernel_text : ALIGN(32) {
+	_ulmk_kernel_text_start = .;
+	*board_init.c.obj(.text .text.*)
+	*libulmk_board.a:route.c.obj(.text .text.*)
+	*libulmk_board.a:local_init.c.obj(.text .text.*)
+	*libulmk_board.a:board_printk_stub.c.obj(.text .text.*)
+	*libulmk_kernel.a:(.text .text.* .rodata.* .rodata)
+	. = ALIGN(ULMK_MPU_ALIGN);
+	_ulmk_kernel_text_end = .;
+	_ulmk_kernel_exec_end = .;
+} > KERNEL_FLASH
