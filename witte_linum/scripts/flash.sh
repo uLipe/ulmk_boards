@@ -6,7 +6,7 @@
 #        ULMK_FLASH_TIMEOUT=60
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$(dirname "$0")/hil-config.sh"
 ELF="${1:-}"
 PROBE="${ULMK_PROBE:-jlink}"
 FLASH_TIMEOUT="${ULMK_FLASH_TIMEOUT:-60}"
@@ -16,12 +16,13 @@ if [[ -z "$ELF" || ! -f "$ELF" ]]; then
 	exit 1
 fi
 
-BIN="$(mktemp "${TMPDIR:-/tmp}/ulmk-flash-XXXXXX.bin")"
-SCRIPT=""
-cleanup() {
-	rm -f "$BIN" ${SCRIPT:+"$SCRIPT"}
-}
-trap cleanup EXIT
+linum_lock
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/linum-flash.XXXXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+BIN="$tmp/image.bin"
 
 OBJCOPY="${ULMK_OBJCOPY:-arm-none-eabi-objcopy}"
 if ! command -v "$OBJCOPY" >/dev/null 2>&1; then
@@ -29,6 +30,7 @@ if ! command -v "$OBJCOPY" >/dev/null 2>&1; then
 	exit 1
 fi
 "$OBJCOPY" -O binary "$ELF" "$BIN"
+[[ -s $BIN ]] || { echo "empty flash image" >&2; exit 1; }
 BYTES="$(wc -c < "$BIN" | tr -d ' ')"
 echo "flash: ${ELF} → ${BYTES} bytes (probe=${PROBE})"
 
@@ -42,27 +44,27 @@ stlink|openocd)
 	fi
 	timeout --kill-after=5 "$FLASH_TIMEOUT" "$OPENOCD" \
 		-f "$OCD_CFG" \
-		-c "program ${BIN} 0x08000000 verify reset exit" \
+		-c "program {${BIN}} 0x08000000 verify reset exit" \
 		|| { echo "flash failed (openocd)" >&2; exit 1; }
 	;;
 jlink)
 	JLINK="${ULMK_JLINK:-JLinkExe}"
-	SCRIPT="$(mktemp "${TMPDIR:-/tmp}/ulmk-jlink-XXXXXX.jlink")"
+	SCRIPT="$tmp/flash.jlink"
 	cat >"$SCRIPT" <<EOF
 si SWD
 speed 4000
 connect
 r
 h
-loadbin ${BIN} 0x08000000
-verifybin ${BIN} 0x08000000
+loadbin "${BIN}" 0x08000000
+verifybin "${BIN}" 0x08000000
 r
 g
 q
 EOF
 	timeout --kill-after=5 "$FLASH_TIMEOUT" "$JLINK" \
 		-device STM32H753ZI -if SWD -speed 4000 -autoconnect 1 \
-		-CommanderScript "$SCRIPT" \
+		-ExitOnError 1 -CommanderScript "$SCRIPT" \
 		|| { echo "flash failed (jlink)" >&2; exit 1; }
 	;;
 *)

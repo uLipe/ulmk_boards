@@ -5,6 +5,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 # shellcheck source=/dev/null
+source "$ROOT/scripts/session.sh"
+tc275_session
 source "$(dirname "$0")/aurix-env.sh"
 source_aurix_env || {
 	echo "env.sh not found" >&2
@@ -21,21 +23,10 @@ if [[ ! -f "$ELF" ]]; then
 	exit 1
 fi
 
-if ! pgrep -f tas_server >/dev/null 2>&1; then
-	echo "tas_server not running — start: ${ROOT}/scripts/start-tas.sh" >&2
-	exit 1
-fi
-
 # Always flash so symbol breakpoints match the image under test.
 "${ROOT}/scripts/flash.sh" "$ELF" >/dev/null
 
-OCD="${ULMK_AURIX_PREFIX}/bin/openocd"
-OCD_SEARCH=(-s "${ULMK_AURIX_PREFIX}/share/openocd/scripts" -s "${ROOT}/openocd")
-
-pkill -9 -f "${OCD}" 2>/dev/null || true
-sleep 1
-"$OCD" "${OCD_SEARCH[@]}" -f "${OCD_CFG}" >/tmp/ulmk-ocd-hil.log 2>&1 &
-sleep 3
+tc275_server "$OCD_CFG"
 
 root_addr="$(docker run --rm -v "$(dirname "$ELF"):/elf" ulipe-microkernel:dev \
 	tricore-elf-nm -n "/elf/$(basename "$ELF")" 2>/dev/null \
@@ -58,7 +49,7 @@ out="$(docker run --rm --network host -v "$(dirname "$ELF"):/elf" ulipe-microker
 	-ex 'break ulmk_root_thread' \
 	-ex 'continue' \
 	-ex 'info register pc' \
-	-ex 'bt 4' 2>&1)" || true
+	-ex 'bt 4' 2>&1)" || { echo "$out" >&2; exit 1; }
 
 echo "$out"
 

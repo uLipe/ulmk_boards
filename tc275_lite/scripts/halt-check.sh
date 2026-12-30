@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke-check: after flash, CPU halts inside _start (OpenOCD telnet, no GDB).
+# Smoke-check: after flash, CPU halts inside _start.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -13,25 +13,16 @@ source_aurix_env || {
 
 OCD="${ULMK_AURIX_PREFIX}/bin/openocd"
 OCD_SEARCH=(-s "${ULMK_AURIX_PREFIX}/share/openocd/scripts" -s "${ROOT}/openocd")
-TELNET_PORT="${ULMK_OCD_TELNET_PORT:-4444}"
-
-if ! pgrep -f tas_server >/dev/null 2>&1; then
-	echo "tas_server not running — start: ${ROOT}/scripts/start-tas.sh" >&2
-	exit 1
-fi
-
-if ! pgrep -f '[o]penocd' >/dev/null 2>&1; then
-	echo "starting OpenOCD (background)..."
-	"$OCD" "${OCD_SEARCH[@]}" -f "${ROOT}/openocd/tc275_lite.cfg" >/tmp/ulmk-ocd.log 2>&1 &
-	sleep 1
-fi
-
-pc="$(printf 'reset halt\nreg PC\n' | nc -w 5 127.0.0.1 "${TELNET_PORT}" 2>/dev/null \
-	| strings | grep -oE 'PC \(/32\): 0x[0-9a-fA-F]+' | awk '{print $3}')"
+source "$ROOT/scripts/session.sh"
+tc275_preflight
+out="$(timeout --kill-after=5 20 "$OCD" "${OCD_SEARCH[@]}" \
+	-f "$ROOT/openocd/tc275_lite_hil.cfg" \
+	-c 'gdb port disabled; init; reset halt; reg PC; shutdown' 2>&1)" ||
+	{ echo "$out" >&2; exit 1; }
+pc="$(awk 'tolower($1) == "pc" && $2 == "(/32):" {print $3; exit}' <<<"$out")"
 
 if [[ -z "$pc" ]]; then
-	echo "failed to read PC via telnet :${TELNET_PORT}" >&2
-	echo "no PC line in telnet response" >&2
+	echo "no PC line in OpenOCD response: $out" >&2
 	exit 1
 fi
 

@@ -52,12 +52,42 @@ source ~/.local/aurix/env.sh
 ./start-tas.sh
 ```
 
-Deixe esse terminal aberto. [start-tas.sh](start-tas.sh) reutiliza um
-servidor já ativo; confirme que ele atende a este kit. O script verifica
-a porta TCP 24817 por até 15 s. Um PID ativo sem porta visível é um
-alerta, não uma confirmação de acesso USB. Use apenas um cliente OpenOCD.
-**Os scripts de gravação e depuração podem encerrar outros processos
-OpenOCD.** Feche as demais sessões antes.
+Deixe esse terminal aberto. [start-tas.sh](start-tas.sh) aguarda até 15 s
+pela porta TCP 24817 e só encerra o filho que criou. Se a porta já estiver
+em uso, o script não inicia outro servidor; confirme que o serviço atende
+ao kit. Gravação, debug e HIL usam `flock` não bloqueante no diretório da
+placa deste checkout. Recusam um OpenOCD ativo sem encerrá-lo. O lock não
+abrange checkouts diferentes. Feche os demais clientes antes.
+
+**TAS externo:** no DAS 8.3.0, outro FT232 (`0403:6001`) pode impedir que
+o TAS encontre o kit (`058b:0043`). No lugar de `start-tas.sh`, passe ao
+Docker apenas o nó USB do kit **e** mascare a entrada do FT232 em sysfs.
+Com exatamente um dispositivo de cada tipo, redescubra os nós a cada reconexão:
+
+```bash
+(
+  set -euo pipefail
+  usb_node() {
+    lsusb -d "$1" | awk 'NR==1 {sub(/:$/, "", $4); p="/dev/bus/usb/" $2 "/" $4}
+                         END {if (NR != 1) exit 1; print p}'
+  }
+  kit=$(usb_node 058b:0043)
+  ft=$(usb_node 0403:6001)
+  mask=$(udevadm info -q path -n "$ft")
+  docker run --rm -d --name ulmk-tc275-tas-isolated --user "$(id -u):$(id -g)" \
+    --device="$kit:$kit:rw" --mount "type=tmpfs,dst=/sys$mask" \
+    -v "$HOME/.local/aurix/tas/opt/Tools/DAS/8.3.0:/das:ro" \
+    -v "$HOME/.local/aurix/lib:/aurix/lib:ro" -e LD_LIBRARY_PATH=/aurix/lib \
+    -p 127.0.0.1:24817:24817 ubuntu:24.04 /das/bin/tas_server
+)
+```
+
+Mantenha a UART no host (`ULMK_HIL_SERIAL`, de preferência a interface 01
+do kit em `/dev/serial/by-id/`). Não é preciso enxergar o PID do TAS no host.
+Se o Docker usar NAT sem porta visível em `/proc/net/tcp*`, confirme o serviço
+antes e use `ULMK_HIL_REQUIRE_TAS=0` para dispensar só a verificação da porta.
+Ao terminar, quem lançou o contêiner deve executar
+`docker stop --timeout 5 ulmk-tc275-tas-isolated`.
 
 Volte ao [primeiro projeto](../README.pt-BR.md) para compilar e gravar.
 Se já tiver a imagem, em outro terminal em `tc275_lite/scripts`:

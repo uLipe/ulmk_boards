@@ -7,6 +7,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 # shellcheck source=/dev/null
+source "$ROOT/scripts/session.sh"
+tc275_session
 source "$(dirname "$0")/aurix-env.sh"
 source_aurix_env || exit 1
 
@@ -30,25 +32,13 @@ if [[ ! -f "$ELF" ]]; then
 	echo "ELF not found: ${ELF}" >&2
 	exit 1
 fi
-if ! pgrep -f tas_server >/dev/null; then
-	echo "tas_server not running" >&2
-	exit 1
-fi
 
 echo "ELF: $(basename "$ELF")  bp=${BP}"
 
 "${ROOT}/scripts/flash.sh" "$ELF" >/dev/null
 
-OCD="${ULMK_AURIX_PREFIX}/bin/openocd"
-pkill -9 -f "${OCD}" 2>/dev/null || true
-sleep 1
-"$OCD" -s "${ULMK_AURIX_PREFIX}/share/openocd/scripts" -s "${ROOT}/openocd" \
-	-f "${ROOT}/openocd/tc275_lite_hil.cfg" >/tmp/ulmk-ocd-timer.log 2>&1 &
-sleep 3
-
-GDB_OUT=/tmp/ulmk-gdb-timer.log
-cleanup() { pkill -9 -f "${OCD}" 2>/dev/null || true; }
-trap cleanup EXIT
+tc275_server "$ROOT/openocd/tc275_lite_hil.cfg"
+GDB_OUT="$tc275_tmp/gdb.log"
 
 docker run --rm --network host -v "$(dirname "$ELF"):/elf" ulipe-microkernel:dev \
 	timeout 60 tricore-elf-gdb -batch "/elf/$(basename "$ELF")" \
@@ -59,7 +49,8 @@ docker run --rm --network host -v "$(dirname "$ELF"):/elf" ulipe-microkernel:dev
 	-ex "break ${BP}" \
 	-ex "continue" \
 	-ex "x/wx &g_ulmk_board_hil_scratch" \
-	-ex "bt 4" >"$GDB_OUT" 2>&1 || true
+	-ex "bt 4" >"$GDB_OUT" 2>&1 ||
+	{ cat "$GDB_OUT" >&2; exit 1; }
 
 echo "--- gdb ---"
 /usr/bin/tail -40 "$GDB_OUT"

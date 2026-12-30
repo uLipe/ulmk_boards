@@ -21,8 +21,8 @@ As capturas UART exigem Python 3 com pySerial no host. Tenha `fuser`,
 **Exceto pela listagem do inventário e pelo relatório offline, considere
 que estes procedimentos podem substituir a aplicação na PFlash.** Reserve
 um kit e uma sessão TAS. Feche OpenOCD e clientes da UART. Os scripts
-avulsos podem encerrar outros processos OpenOCD e processos que ocupam
-a porta escolhida. Identifique a VCOM do kit antes de definir o caminho
+recusam uma sessão ocupada e só encerram os filhos que criaram.
+Identifique a VCOM do kit antes de definir o caminho
 do exemplo, de preferência via `/dev/serial/by-id/`.
 
 ```bash
@@ -53,8 +53,8 @@ VCOM do Lite Kit. Ele bloqueia o diretório da placa para uso exclusivo,
 confere se OpenOCD e UART estão livres, recompila cada componente do zero,
 confere ELF e opções de modo/componente/WCET do CMake, grava e espera até
 20 s por `<NOME_DO_COMPONENTE_EM_MAIÚSCULAS>: PASS` a 115200. Só `silicon_wcet`
-habilita a instrumentação do roteador. O script desativa o encerramento de
-processos pelos auxiliares. Saída `0`: todos passaram; `1`: casos com falha;
+habilita a instrumentação do roteador. Captura e gravação herdam o mesmo
+lock até o fim da regressão. Saída `0`: todos passaram; `1`: casos com falha;
 `2`: erro de ambiente ou inventário. **Exija aprovação completa antes das
 [capturas AMP](../amp/dual_ulmk/README.pt-BR.md)**, que usam outras imagens.
 
@@ -88,6 +88,10 @@ o diretório do ELF no Docker.
 | Ciclo de vida de objetos | [pool_exhaust](hil-silicon-pool-exhaust.sh), [destroy_waiters](hil-silicon-destroy-waiters.sh), [kill_rendezvous](hil-silicon-kill-rendezvous.sh) |
 | IPC e interrupções | [ipc_pi](hil-silicon-ipc-pi.sh), [recv_or_notif_race](hil-silicon-recv-or-notif-race.sh), [irq_stress](hil-silicon-irq-stress.sh) |
 | Carga e serviços | [stress](hil-silicon-stress.sh), [wcet](hil-silicon-wcet.sh), [device_manager](hil-silicon-device-manager.sh), [smp_smoke](hil-silicon-smp-smoke.sh) |
+
+`silicon_device_manager` seleciona o componente genérico e servidores simulados
+próprios em uma imagem separada. O resultado não valida periféricos nem a
+integração de drivers no BSP.
 
 Para `silicon_smp_ipc`, use a captura UART; não há script de log em RAM
 equivalente. `silicon_mem_grant` confere as duas extremidades da LMU de

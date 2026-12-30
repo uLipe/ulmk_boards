@@ -5,6 +5,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 # shellcheck source=/dev/null
+source "$ROOT/scripts/session.sh"
+tc275_session
 source "$(dirname "$0")/aurix-env.sh"
 source_aurix_env || exit 1
 
@@ -16,26 +18,14 @@ if [[ ! -f "$ELF" ]]; then
 	echo "ELF not found: ${ELF}" >&2
 	exit 1
 fi
-if ! pgrep -f tas_server >/dev/null; then
-	echo "tas_server not running" >&2
-	exit 1
-fi
 
 echo "ELF:    $(basename "$ELF")"
 echo "expect: ${EXPECT}"
 
 "${ROOT}/scripts/flash.sh" "$ELF" >/dev/null
 
-OCD="${ULMK_AURIX_PREFIX}/bin/openocd"
-pkill -9 -f "${OCD}" 2>/dev/null || true
-sleep 1
-"$OCD" -s "${ULMK_AURIX_PREFIX}/share/openocd/scripts" -s "${ROOT}/openocd" \
-	-f "${ROOT}/openocd/tc275_lite_hil.cfg" >/tmp/ulmk-ocd-blinky.log 2>&1 &
-sleep 3
-
-GDB_OUT=/tmp/ulmk-gdb-blinky.log
-cleanup() { pkill -9 -f "${OCD}" 2>/dev/null || true; }
-trap cleanup EXIT
+tc275_server "$ROOT/openocd/tc275_lite_hil.cfg"
+GDB_OUT="$tc275_tmp/gdb.log"
 
 # Stop at first LED update in the blink loop (after welcome puts).
 docker run --rm --network host -v "$(dirname "$ELF"):/elf" ulipe-microkernel:dev \
@@ -49,7 +39,8 @@ docker run --rm --network host -v "$(dirname "$ELF"):/elf" ulipe-microkernel:dev
 	-ex "x/wx &g_ulmk_board_hil_scratch" \
 	-ex "x/wx &g_ulmk_console_log_len" \
 	-ex "x/512cb &g_ulmk_console_log" \
-	-ex "bt 4" >"$GDB_OUT" 2>&1 || true
+	-ex "bt 4" >"$GDB_OUT" 2>&1 ||
+	{ cat "$GDB_OUT" >&2; exit 1; }
 
 echo "--- gdb ---"
 /usr/bin/tail -40 "$GDB_OUT"

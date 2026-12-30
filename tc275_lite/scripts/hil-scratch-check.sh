@@ -17,10 +17,8 @@ if [[ ! -f "$ELF" ]]; then
 	exit 1
 fi
 
-if ! pgrep -f tas_server >/dev/null 2>&1; then
-	echo "tas_server not running" >&2
-	exit 1
-fi
+source "$ROOT/scripts/session.sh"
+tc275_preflight
 
 scratch_addr="$(docker run --rm -v "$(dirname "$ELF"):/elf" ulipe-microkernel:dev \
 	tricore-elf-nm -n "/elf/$(basename "$ELF")" 2>/dev/null \
@@ -31,15 +29,13 @@ if [[ -z "$scratch_addr" ]]; then
 	exit 1
 fi
 
-"${ROOT}/scripts/flash.sh" "$ELF" >/dev/null 2>&1
+"${ROOT}/scripts/flash.sh" "$ELF" >/dev/null
 
 OCD="${ULMK_AURIX_PREFIX}/bin/openocd"
 OCD_SEARCH=(-s "${ULMK_AURIX_PREFIX}/share/openocd/scripts" -s "${ROOT}/openocd")
-pkill -9 -f "${OCD}" 2>/dev/null || true
-sleep 1
 
-out="$("$OCD" "${OCD_SEARCH[@]}" -f "${OCD_CFG}" \
-	-c "init; targets tc27x.cpu0; resume; after ${WAIT_MS}; halt; mdw 0x${scratch_addr}; reg pc; shutdown" 2>&1)" || true
+out="$(timeout --kill-after=5 30 "$OCD" "${OCD_SEARCH[@]}" -f "${OCD_CFG}" \
+	-c "init; targets tc27x.cpu0; resume; after ${WAIT_MS}; halt; mdw 0x${scratch_addr}; reg pc; shutdown" 2>&1)" || { echo "$out" >&2; exit 1; }
 
 echo "$out" | tail -15
 

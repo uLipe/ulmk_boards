@@ -20,8 +20,8 @@ and `pgrep` available. Run the commands below from **`ulmk`** on the host.
 
 **Except for inventory listing and offline reporting, assume these procedures
 can replace application PFlash.** Reserve one kit and TAS session. Close
-OpenOCD and UART clients first. Standalone helpers can kill other OpenOCD
-processes and processes holding the chosen port. Identify the kit's VCOM
+OpenOCD and UART clients first. The scripts refuse a busy session and stop
+only children they launched. Identify the kit's VCOM
 before setting the example path, preferably using `/dev/serial/by-id/`.
 
 ```bash
@@ -52,8 +52,8 @@ The runner can select a single Lite Kit VCOM automatically if
 OpenOCD and the UART are idle, rebuilds each component cleanly, checks
 the ELF and CMake mode/component/WCET flags, then flashes and waits up to
 20 s for `<UPPERCASE_COMPONENT>: PASS` at 115200. Only `silicon_wcet`
-enables router instrumentation. The runner suppresses the helpers'
-process cleanup. Exit `0` means all passed, `1` reports failed cases,
+enables router instrumentation. Capture and flash inherit the same lock
+until the runner exits. Exit `0` means all passed, `1` reports failed cases,
 `2` indicates setup or inventory errors. **Require a full pass before
 [AMP captures](../amp/dual_ulmk/README.md)**; those use different images.
 
@@ -86,6 +86,9 @@ sets the default GDB port to 3333. Use an absolute ELF path for Docker mounts.
 | Object lifetime | [pool_exhaust](hil-silicon-pool-exhaust.sh), [destroy_waiters](hil-silicon-destroy-waiters.sh), [kill_rendezvous](hil-silicon-kill-rendezvous.sh) |
 | IPC and interrupts | [ipc_pi](hil-silicon-ipc-pi.sh), [recv_or_notif_race](hil-silicon-recv-or-notif-race.sh), [irq_stress](hil-silicon-irq-stress.sh) |
 | Load and services | [stress](hil-silicon-stress.sh), [wcet](hil-silicon-wcet.sh), [device_manager](hil-silicon-device-manager.sh), [smp_smoke](hil-silicon-smp-smoke.sh) |
+
+`silicon_device_manager` selects the generic component and its own simulated
+servers in a separate image. A pass is not a peripheral or BSP integration test.
 
 For `silicon_smp_ipc` use the UART runner; there is no matching RAM-log
 wrapper. `silicon_mem_grant` checks both ends of the 32 KiB LMU, anonymous

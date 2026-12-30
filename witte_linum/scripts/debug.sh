@@ -2,7 +2,8 @@
 # witte_linum/scripts/debug.sh — OpenOCD or J-Link GDB server.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$(dirname "$0")/hil-config.sh"
+linum_lock
 PROBE="${ULMK_PROBE:-jlink}"
 GDB_PORT="${ULMK_GDB_PORT:-3333}"
 

@@ -18,10 +18,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$(dirname "$0")/aurix-env.sh"
 source_aurix_env || { echo "env.sh not found — run scripts/install-host-tools.sh" >&2; exit 1; }
 
-if ! pgrep -f tas_server >/dev/null 2>&1; then
-	echo "tas_server not running — start it: ${ROOT}/scripts/start-tas.sh" >&2
-	exit 1
-fi
+source "$ROOT/scripts/session.sh"
+tc275_preflight
 
 OCD="${ULMK_AURIX_PREFIX}/bin/openocd"
 OCD_SEARCH=(-s "${ULMK_AURIX_PREFIX}/share/openocd/scripts" -s "${ROOT}/openocd")
@@ -32,10 +30,7 @@ CPU0_OCDS=0xF8810000
 CPU0_PC=$((CPU0_OCDS + 0xFE08))
 CPU0_DBGSR=$((CPU0_OCDS + 0xFD00))
 
-pkill -9 -f "${OCD}" 2>/dev/null || true
-sleep 1
-
-out="$("$OCD" "${OCD_SEARCH[@]}" -f "${OCD_CFG}" \
+out="$(timeout --kill-after=5 30 "$OCD" "${OCD_SEARCH[@]}" -f "${OCD_CFG}" \
 	-c "init" \
 	-c "targets tc27x.cpu0" \
 	-c "echo {=== CPU0 OCDS PC / DBGSR ===}" \
@@ -61,7 +56,7 @@ out="$("$OCD" "${OCD_SEARCH[@]}" -f "${OCD_CFG}" \
 	-c "mdw 0xA0000000 8" \
 	-c "echo {=== BMHD0 NC @ 0x80000000 ===}" \
 	-c "mdw 0x80000000 8" \
-	-c "shutdown" 2>&1)" || true
+	-c "shutdown" 2>&1)" || { echo "$out" >&2; exit 1; }
 
 echo "$out"
 

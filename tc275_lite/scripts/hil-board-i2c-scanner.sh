@@ -10,4 +10,4 @@ ELF="${1:-/home/ulipe/fun/build/ulipe-tricore-tc275_lite/ulmk}"
 # Scan completes with "found N device(s)" even when the bus is empty (all --/TO).
 PATTERN="${HIL_I2C_EXPECT:-found [0-9]+ device}"
 
-exec "${ULMK_ROOT}/tools/hil/hil_serial_expect.sh" "$ELF" "$PATTERN" "${2:-60}"
+exec "$SCRIPTS/hil-serial-capture.sh" "$ELF" "$PATTERN" "${2:-60}"

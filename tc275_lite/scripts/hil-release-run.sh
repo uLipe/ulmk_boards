@@ -11,20 +11,15 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$(dirname "$0")/aurix-env.sh"
 source_aurix_env || { echo "env.sh not found" >&2; exit 1; }
 
-if ! pgrep -f tas_server >/dev/null 2>&1; then
-	echo "tas_server not running" >&2
-	exit 1
-fi
+source "$ROOT/scripts/session.sh"
+tc275_preflight
 
 OCD="${ULMK_AURIX_PREFIX}/bin/openocd"
 OCD_SEARCH=(-s "${ULMK_AURIX_PREFIX}/share/openocd/scripts" -s "${ROOT}/openocd")
 # Use hil.cfg (has Tcl helpers); override reset so we do not PORST.
 OCD_CFG="${ROOT}/openocd/tc275_lite_hil.cfg"
 
-pkill -9 -x openocd 2>/dev/null || true
-sleep 1
-
-out="$("$OCD" "${OCD_SEARCH[@]}" -f "${OCD_CFG}" \
+out="$(timeout --kill-after=5 30 "$OCD" "${OCD_SEARCH[@]}" -f "${OCD_CFG}" \
 	-c "reset_config none separate" \
 	-c "init" \
 	-c "targets tc27x.cpu0" \
@@ -44,7 +39,7 @@ out="$("$OCD" "${OCD_SEARCH[@]}" -f "${OCD_CFG}" \
 	-c "mdw 0xF0036104" \
 	-c "mdw 0xF00360F4" \
 	-c "resume" \
-	-c "shutdown" 2>&1)" || true
+	-c "shutdown" 2>&1)" || { echo "$out" >&2; exit 1; }
 
 echo "$out"
 

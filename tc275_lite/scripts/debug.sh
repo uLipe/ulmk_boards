@@ -21,29 +21,31 @@ if [[ ! -x "$OPENOCD" ]]; then
 	exit 1
 fi
 
-if ! pgrep -f tas_server >/dev/null 2>&1; then
-	echo "warning: tas_server does not appear to be running." >&2
-	echo "         start it first: ${ROOT}/scripts/start-tas.sh" >&2
-fi
+source "$ROOT/scripts/session.sh"
+tc275_session
 
-OCD_SEARCH=(-s "$OCD_SCRIPTS" -s "$BOARD_OCD")
-
-# On exit (Ctrl-C / GDB detach), leave the core running standalone.  A debug
-# session ends with the target halted; without this the board stays frozen.
-# Disarm WDTs via DAP before resume — same contract as flash.sh (board_init
-# is too late for the CSA window if the watchdog is still armed).
 release_on_exit() {
-	pkill -9 -x openocd 2>/dev/null || true
-	sleep 1
-	"$OPENOCD" "${OCD_SEARCH[@]}" -f "${OCD_CFG}" \
-		-c "gdb port disabled; reset_config none separate; init; targets tc27x.cpu0; halt; ulmk_release_run; resume; after 300; shutdown" \
-		>/dev/null 2>&1 || true
+	local rc=$?
+	tc275_cleanup
+	# Only the CPU0 profile defines ulmk_release_run, even for SMP debug.
+	# A post-mortem hot attach must leave the original state untouched.
+	if [[ $OCD_CFG -ef $BOARD_OCD/tc275_lite_hotattach.cfg ]]; then
+		return
+	fi
+	if ! timeout --kill-after=5 20 "$OPENOCD" -s "$OCD_SCRIPTS" -s "$BOARD_OCD" \
+		-f "$BOARD_OCD/tc275_lite_hil.cfg" \
+		-c "gdb port disabled; reset_config none separate; init; targets tc27x.cpu0; halt; ulmk_release_run; resume; after 300; shutdown"; then
+		echo "debug: failed to release target" >&2
+		exit 1
+	fi
 	echo "debug: released target (ulmk_release_run)"
+	exit "$rc"
 }
-trap release_on_exit EXIT
 
 echo "openocd: ${OPENOCD}"
 echo "config:  ${OCD_CFG}"
-echo "GDB: tricore-elf-gdb -ex 'target remote :3333' <elf>"
-echo "(on exit: automatic reset-run release)"
-"$OPENOCD" "${OCD_SEARCH[@]}" -f "${OCD_CFG}"
+tc275_server "$OCD_CFG"
+trap release_on_exit EXIT
+echo "GDB: tricore-elf-gdb -ex 'target remote :${ULMK_OCD_GDB_PORT:-3333}' <elf>"
+echo "OpenOCD log: $tc275_tmp/openocd.log"
+wait "$tc275_pid" || { rc=$?; cat "$tc275_tmp/openocd.log" >&2; exit "$rc"; }

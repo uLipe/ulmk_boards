@@ -74,30 +74,7 @@ if [[ ${1:-} == --list ]]; then
 	exit 0
 fi
 
-check_idle() {
-	local port=$ULMK_HIL_SERIAL
-
-	[[ -c $port && -r $port && -w $port ]] || die "UART missing or inaccessible: $port"
-	if pgrep -x openocd; then
-		die "OpenOCD already running"
-	else
-		[[ $? == 1 ]] || die "cannot check OpenOCD"
-	fi
-	if fuser "$port"; then
-		die "UART in use: $port"
-	else
-		[[ $? == 1 ]] || die "cannot check UART: $port"
-	fi
-}
-
-capture() (
-	# hil_serial_expect.sh and flash.sh normally kill unrelated sessions.
-	# Disable their cleanup commands in this Bash subprocess tree only.
-	pkill() { return 0; }
-	fuser() { return 0; }
-	export -f pkill fuser
-	bash "$scripts/hil-serial-capture.sh" "$build/ulmk" "${1^^}: PASS" 20
-)
+source "$scripts/session.sh"
 
 build_gate() {
 	local mode=$1 name=$2 smp=0 wcet=0
@@ -133,9 +110,8 @@ export ULMK_HIL_SERIAL
 echo "UART: $ULMK_HIL_SERIAL"
 cd "$ULMK_ROOT" || die "missing sibling ulmk checkout"
 [[ -f tools/dev.py ]] || die "missing $ULMK_ROOT/tools/dev.py"
-exec 9<"$board"
-flock -n 9 || die "cannot lock TC275 regression"
-check_idle
+tc275_preflight
+tc275_uart_idle "$ULMK_HIL_SERIAL"
 
 failed=()
 for gate in "${gates[@]}"; do
@@ -146,8 +122,9 @@ for gate in "${gates[@]}"; do
 		echo "FAIL $gate: build" >&2
 		continue
 	fi
-	check_idle
-	if capture "$name"; then
+	tc275_preflight
+	tc275_uart_idle "$ULMK_HIL_SERIAL"
+	if bash "$scripts/hil-serial-capture.sh" "$build/ulmk" "${name^^}: PASS" 20; then
 		echo "PASS $gate"
 	else
 		failed+=("$gate: flash/UART")

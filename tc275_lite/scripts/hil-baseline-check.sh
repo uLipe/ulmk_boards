@@ -5,6 +5,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ELF="${1:-/home/ulipe/fun/build/ulipe-tricore-tc275_lite/ulmk}"
 
+source "$ROOT/scripts/session.sh"
+tc275_lock
+
 echo "=== phase 1: root_thread (JTAG) ==="
 "${ROOT}/scripts/hil-boot-check.sh" "$ELF"
 

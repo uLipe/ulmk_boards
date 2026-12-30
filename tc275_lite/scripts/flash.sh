@@ -38,14 +38,16 @@ elf_to_hex() {
 	}
 }
 
-kill_openocd() {
-	# Match the binary name only — never -f with a path (kills this shell).
-	pkill -9 -x openocd 2>/dev/null || true
-}
-
 if [[ -z "$ELF" || ! -f "$ELF" ]]; then
 	echo "usage: $0 <path/to/ulmk.elf>" >&2
 	exit 1
+fi
+
+# A malformed program budget must fail before the first sector is erased.
+if [[ ! $FLASH_TIMEOUT =~ ^[0-9]+([.][0-9]+)?[smh]?$ || ! $FLASH_TIMEOUT =~ [1-9] ||
+      ! $VERIFY =~ ^[01]$ || ! $VERBOSE =~ ^[01]$ ]]; then
+	echo "invalid ULMK_FLASH_TIMEOUT, ULMK_FLASH_VERIFY or ULMK_FLASH_VERBOSE" >&2
+	exit 2
 fi
 
 if [[ ! -x "$OPENOCD" ]]; then
@@ -60,10 +62,8 @@ if [[ ! -f "${OCD_SCRIPTS}/interface/tas_client.cfg" ]]; then
 	exit 1
 fi
 
-if ! pgrep -f tas_server >/dev/null 2>&1; then
-	echo "warning: tas_server does not appear to be running." >&2
-	echo "         start it first: ${ROOT}/scripts/start-tas.sh" >&2
-fi
+source "$ROOT/scripts/session.sh"
+tc275_session
 
 OCD_SEARCH=(-s "$OCD_SCRIPTS" -s "$BOARD_OCD")
 
@@ -72,15 +72,10 @@ vlog "elf:     ${ELF}"
 vlog "config:  ${OCD_CFG}"
 [[ "$VERBOSE" -eq 1 ]] && "$OPENOCD" --version | head -1
 
-HEX="$(mktemp "${TMPDIR:-/tmp}/ulmk-flash-XXXXXX.hex")"
-OCD_LOG="$(mktemp "${TMPDIR:-/tmp}/ulmk-flash-XXXXXX.log")"
-cleanup() {
-	kill_openocd
-	rm -f "$HEX" "$OCD_LOG"
-}
-trap cleanup EXIT
+HEX="$tc275_tmp/flash.hex"
+OCD_LOG="$tc275_tmp/openocd.log"
 
-META="$(elf_to_hex "$ELF" "$HEX" 2>&1)"
+META="$(elf_to_hex "$ELF" "$HEX" 2>&1)" || { echo "$META" >&2; exit 1; }
 vlog "$META"
 LAST_SECTOR="$(echo "$META" | sed -n 's/.*sectors 0-\([0-9][0-9]*\).*/\1/p')"
 if [[ -z "$LAST_SECTOR" ]]; then
@@ -98,16 +93,16 @@ run_ocd() {
 	local cfg="${4:-$OCD_CFG}"
 	local t0 t1 ec
 
-	kill_openocd
 	sleep 0.2
 
 	t0="$(date +%s)"
-	set +e
-	timeout --signal=KILL "${timeout_s}" \
+	timeout --kill-after=5 "${timeout_s}" \
 		"$OPENOCD" "${OCD_SEARCH[@]}" -f "$cfg" -c "$cmd" \
-		>"$OCD_LOG" 2>&1
-	ec=$?
-	set -e
+		>"$OCD_LOG" 2>&1 &
+	tc275_pid=$!
+	ec=0
+	wait "$tc275_pid" || ec=$?
+	tc275_pid=
 	t1="$(date +%s)"
 
 	if [[ "$ec" -ne 0 ]]; then
@@ -130,10 +125,10 @@ run_ocd erase 20 \
 log "  program..."
 if [[ "$VERIFY" -eq 1 ]]; then
 	run_ocd program "$FLASH_TIMEOUT" \
-		"gdb port disabled; init; targets tc27x.cpu0; halt; flash write_image ${HEX} 0; verify_image ${HEX} 0; shutdown"
+		"gdb port disabled; init; targets tc27x.cpu0; halt; flash write_image {${HEX}} 0; verify_image {${HEX}} 0; shutdown"
 else
 	run_ocd program "$FLASH_TIMEOUT" \
-		"gdb port disabled; init; targets tc27x.cpu0; halt; flash write_image ${HEX} 0; shutdown"
+		"gdb port disabled; init; targets tc27x.cpu0; halt; flash write_image {${HEX}} 0; shutdown"
 fi
 
 # Final action MUST be a genuine "reset & run" (TAS FEAT_RESET=0x0001).

@@ -5,5 +5,5 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 ELF="${1:-}"
 # shellcheck source=/dev/null
 source "${ROOT}/hil-config.sh"
-exec "${ULMK_ROOT}/tools/hil/hil_serial_expect.sh" "$ELF" \
+exec "$SCRIPTS/hil-serial-capture.sh" "$ELF" \
 	'attach ok|heartbeat hits=' 25

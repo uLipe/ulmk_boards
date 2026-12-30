@@ -50,11 +50,41 @@ source ~/.local/aurix/env.sh
 ./start-tas.sh
 ```
 
-Leave this terminal open. [start-tas.sh](start-tas.sh) reuses an existing
-server; verify it serves this kit. It checks TCP 24817 for up to 15 s.
-A running PID without a visible listener is a warning, not proof of USB
-access. Allow only one OpenOCD client. **Flash and debug cleanup can kill
-other OpenOCD processes.** Close other sessions first.
+Leave this terminal open. [start-tas.sh](start-tas.sh) waits up to 15 s for
+TCP 24817 and stops only its own child. An existing listener prevents a
+second launch; confirm it serves this kit. Flash, debug and HIL share a
+nonblocking `flock` on this checkout's board directory. They reject a
+running OpenOCD rather than stopping it. Other checkouts do not share the
+lock. Close other clients first.
+
+**External TAS:** With DAS 8.3.0 an unrelated FT232 (`0403:6001`) can
+hide the kit (`058b:0043`) from TAS. Instead of `start-tas.sh`, pass only
+the kit's USB node to Docker **and** mask the FT232's sysfs entry. With
+exactly one of each, rediscover both nodes after every reconnect:
+
+```bash
+(
+  set -euo pipefail
+  usb_node() {
+    lsusb -d "$1" | awk 'NR==1 {sub(/:$/, "", $4); p="/dev/bus/usb/" $2 "/" $4}
+                         END {if (NR != 1) exit 1; print p}'
+  }
+  kit=$(usb_node 058b:0043)
+  ft=$(usb_node 0403:6001)
+  mask=$(udevadm info -q path -n "$ft")
+  docker run --rm -d --name ulmk-tc275-tas-isolated --user "$(id -u):$(id -g)" \
+    --device="$kit:$kit:rw" --mount "type=tmpfs,dst=/sys$mask" \
+    -v "$HOME/.local/aurix/tas/opt/Tools/DAS/8.3.0:/das:ro" \
+    -v "$HOME/.local/aurix/lib:/aurix/lib:ro" -e LD_LIBRARY_PATH=/aurix/lib \
+    -p 127.0.0.1:24817:24817 ubuntu:24.04 /das/bin/tas_server
+)
+```
+
+Keep the UART on the host (`ULMK_HIL_SERIAL`, preferably the kit's
+`/dev/serial/by-id/` interface 01). No host TAS PID is needed. If Docker
+uses NAT without a listener in `/proc/net/tcp*`, confirm the service first
+and set `ULMK_HIL_REQUIRE_TAS=0` to skip only the port check. When done,
+the owner stops the container with `docker stop --timeout 5 ulmk-tc275-tas-isolated`.
 
 Return to the [first project](../README.md) to build and flash. For an
 already built image, in a second terminal in `tc275_lite/scripts`:

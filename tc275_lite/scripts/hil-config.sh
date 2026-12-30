@@ -10,19 +10,15 @@ SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPTS}/aurix-env.sh"
 source_aurix_env || return 1
 
-# Kernel repo (tools/hil). Override with ULMK_ROOT if layout differs.
+# Only the RAM-log decoder needs the sibling kernel checkout.
 if [[ -z "${ULMK_ROOT:-}" ]]; then
-	if [[ -d "${ROOT}/../../ulmk/tools/hil" ]]; then
-		ULMK_ROOT="$(cd "${ROOT}/../../ulmk" && pwd)"
-	elif [[ -d "${ROOT}/../ulmk/tools/hil" ]]; then
-		ULMK_ROOT="$(cd "${ROOT}/../ulmk" && pwd)"
-	else
-		echo "hil-config: set ULMK_ROOT to the ulmk kernel checkout" >&2
-		return 1
+	ULMK_ROOT="${ROOT}/../../ulmk"
+	if [[ ! -d "$ULMK_ROOT/tools/hil" && -d "${ROOT}/../ulmk/tools/hil" ]]; then
+		ULMK_ROOT="${ROOT}/../ulmk"
 	fi
 fi
 
-export ULMK_ROOT
+export ULMK_ROOT ULMK_AURIX_PREFIX
 export ULMK_HIL_FLASH="${SCRIPTS}/flash.sh"
 export ULMK_HIL_OCD="${ULMK_AURIX_PREFIX}/bin/openocd"
 export ULMK_HIL_OCD_SCRIPTS="${ULMK_AURIX_PREFIX}/share/openocd/scripts"

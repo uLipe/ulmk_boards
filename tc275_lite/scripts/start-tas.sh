@@ -5,6 +5,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/aurix-env.sh"
+source "${SCRIPT_DIR}/session.sh"
 
 TAS_PORT="${ULMK_TAS_PORT:-24817}"
 WAIT_SECS="${ULMK_TAS_WAIT_SECS:-15}"
@@ -24,43 +25,11 @@ EOF
 }
 
 log() {
-	[[ "$VERBOSE" -eq 1 ]] && echo "$@"
+	if [[ "$VERBOSE" -eq 1 ]]; then echo "$@"; fi
 }
 
 warn() {
 	echo "warning: $*" >&2
-}
-
-tas_port_open() {
-	local port="$1"
-
-	if command -v ss >/dev/null 2>&1; then
-		ss -tlnH "sport = :${port}" 2>/dev/null | grep -q .
-	elif command -v netstat >/dev/null 2>&1; then
-		netstat -tln 2>/dev/null | grep -q ":${port} "
-	else
-		return 1
-	fi
-}
-
-tas_pid() {
-	pgrep -f "$(basename "${ULMK_TAS_SERVER}")" 2>/dev/null | head -1 || true
-}
-
-report_tas_alive() {
-	local pid="${1:-}"
-
-	[[ -n "$pid" ]] || pid="$(tas_pid)"
-	if [[ -z "$pid" ]]; then
-		warn "tas_server process not found"
-		return 1
-	fi
-	if tas_port_open "${TAS_PORT}"; then
-		log "tas_server alive — pid ${pid}, listening on tcp/${TAS_PORT}"
-	else
-		log "tas_server running — pid ${pid} (port ${TAS_PORT} not visible yet)"
-	fi
-	return 0
 }
 
 wait_for_tas() {
@@ -75,7 +44,7 @@ wait_for_tas() {
 			echo "       check libftd2xx (glibc), USB cable, and udev rules" >&2
 			return 1
 		fi
-		if tas_port_open "${TAS_PORT}"; then
+		if tas_listening; then
 			log "tas_server alive — pid ${pid}, listening on tcp/${TAS_PORT}"
 			log "leave this terminal open; Ctrl+C to stop"
 			return 0
@@ -83,11 +52,7 @@ wait_for_tas() {
 		sleep 0.5
 	done
 
-	if kill -0 "$pid" 2>/dev/null; then
-		warn "tas_server pid ${pid} running but tcp/${TAS_PORT} not seen — continuing anyway"
-		log "leave this terminal open; Ctrl+C to stop"
-		return 0
-	fi
+	warn "tas_server did not listen on tcp/${TAS_PORT}"
 	return 1
 }
 
@@ -99,6 +64,20 @@ while [[ $# -gt 0 ]]; do
 	*)            echo "unknown option: $1" >&2; usage >&2; exit 1 ;;
 	esac
 done
+
+if [[ ! $WAIT_SECS =~ ^[1-9][0-9]{0,3}$ || ! $TAS_PORT =~ ^[1-9][0-9]{0,4}$ ]] ||
+   (( TAS_PORT > 65535 )); then
+	echo "invalid ULMK_TAS_PORT or ULMK_TAS_WAIT_SECS" >&2
+	exit 2
+fi
+
+if tas_listening; then
+	log "external listener on tcp/${TAS_PORT}; not starting another TAS server"
+	exit 0
+fi
+
+exec 8<"$SCRIPT_DIR"
+flock -n 8 || { echo "TAS startup already in progress" >&2; exit 1; }
 
 if ! source_aurix_env; then
 	echo "env.sh not found — run: ${SCRIPT_DIR}/install-host-tools.sh --help" >&2
@@ -115,22 +94,13 @@ if [[ "$(id -u)" -eq 0 && -n "${SUDO_USER:-}" && "${SUDO_USER}" != root ]]; then
 	warn "running as root — prefer: ${SCRIPT_DIR}/start-tas.sh (udev rules)"
 fi
 
-existing="$(tas_pid)"
-if [[ -n "$existing" ]]; then
-	log "tas_server already running (${ULMK_TAS_SERVER})"
-	report_tas_alive "$existing"
-	exit 0
-fi
-
+tc275_pid=
+trap tc275_stop_child EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 log "starting: ${ULMK_TAS_SERVER}"
 "${ULMK_TAS_SERVER}" &
-tas_pid_val=$!
-
-if [[ "$VERBOSE" -eq 1 ]]; then
-	log "waiting for tas_server (pid ${tas_pid_val}, port ${TAS_PORT})..."
-	wait_for_tas "$tas_pid_val"
-else
-	wait "$tas_pid_val"
-fi
-
-wait "$tas_pid_val"
+tc275_pid=$!
+wait_for_tas "$tc275_pid"
+wait "$tc275_pid"
