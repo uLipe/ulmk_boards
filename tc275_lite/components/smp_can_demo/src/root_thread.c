@@ -7,7 +7,7 @@
  *
  * The CAN server processes one ep_call at a time and blocks inside RECV on
  * ulmk_notif_wait.  Crossing a concurrent SEND creates a deadlock, so the
- * demo posts/consumes one frame at a time via shared domain counters.
+ * demo hands off one frame at a time after completing each console line.
  *
  * Build: --enable-smp --component smp_can_demo
  * UART:  often /dev/ttyUSB1 on kits that also expose an ESP adapter on USB0.
@@ -20,17 +20,29 @@
 #include "board_config.h"
 #include "board_console.h"
 #include "board_leds.h"
-
-void board_services_init(const ulmk_boot_info_t *info);
-void board_timer_sleep_us(uint32_t us);
+#include "board_services.h"
+#include "board_timer.h"
 
 #define CAN_NODE		0u
 #define CAN_BITRATE		500000u
 #define CAN_ID			0x321u
 #define PERIOD_US		200000u	/* 5 Hz */
 
-static ULMK_PRIVATE volatile uint32_t g_posted;
-static ULMK_PRIVATE volatile uint32_t g_taken;
+static ULMK_PRIVATE ulmk_notif_t frame_ready;
+static ULMK_PRIVATE ulmk_notif_t frame_consumed;
+
+static int handoff(void)
+{
+	uint32_t bits;
+	int rc;
+
+	rc = ulmk_notif_signal(frame_ready, 1u);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	/* A lost peer must not allow the next SEND to overwrite this frame. */
+	return ulmk_notif_wait_timeout(frame_consumed, 1u, &bits, 1000u);
+}
 
 static void thr_tx_cpu0(void *arg)
 {
@@ -40,16 +52,10 @@ static void thr_tx_cpu0(void *arg)
 
 	(void)arg;
 
-	board_console_printf("smp_can_demo: TX thread on CPU%u (LED1)\r\n",
-			     ulmk_cpu_id());
-
 	seq = 0u;
 	tx.id = CAN_ID;
 	tx.dlc = 8u;
 	for (;;) {
-		while (g_taken != g_posted)
-			ulmk_thread_yield();
-
 		tx.data[0] = (uint8_t)(seq & 0xFFu);
 		tx.data[1] = (uint8_t)((seq >> 8) & 0xFFu);
 		tx.data[2] = (uint8_t)((seq >> 16) & 0xFFu);
@@ -64,47 +70,47 @@ static void thr_tx_cpu0(void *arg)
 			board_console_printf(
 				"smp_can_demo: can_send rc=%d\r\n", rc);
 		} else {
-			g_posted++;
 			board_console_printf(
-				"smp_can_demo: CPU0 TX id=0x%X dlc=%u data=%02X %02X %02X %02X %02X %02X %02X %02X\r\n",
-				tx.id, (uint32_t)tx.dlc,
+				"smp_can_demo: CPU%u TX id=0x%X dlc=%u data=%02X %02X %02X %02X %02X %02X %02X %02X\r\n",
+				ulmk_cpu_id(), tx.id, (uint32_t)tx.dlc,
 				(uint32_t)tx.data[0], (uint32_t)tx.data[1],
 				(uint32_t)tx.data[2], (uint32_t)tx.data[3],
 				(uint32_t)tx.data[4], (uint32_t)tx.data[5],
 				(uint32_t)tx.data[6], (uint32_t)tx.data[7]);
 			(void)board_leds_toggle(BOARD_LED_1);
+			rc = handoff();
+			if (rc != ULMK_OK) {
+				board_console_printf("smp_can_demo: handoff failed rc=%d\r\n", rc);
+				ulmk_thread_exit();
+			}
 		}
 		seq++;
-		board_timer_sleep_us(PERIOD_US);
+		if (board_timer_sleep_us_checked(PERIOD_US) != ULMK_OK) {
+			ulmk_thread_exit();
+		}
 	}
 }
 
 static void thr_rx_cpu1(void *arg)
 {
 	can_frame_t rx;
-	uint32_t expect;
+	uint32_t bits;
 	uint32_t seq;
 	int rc;
 
 	(void)arg;
 
-	board_console_printf("smp_can_demo: RX thread on CPU%u (LED2)\r\n",
-			     ulmk_cpu_id());
-
-	expect = 0u;
 	for (;;) {
-		while (g_posted == expect)
-			ulmk_thread_yield();
+		if (ulmk_notif_wait(frame_ready, 1u, &bits) != ULMK_OK) {
+			ulmk_thread_exit();
+		}
 
 		rc = can_recv(CAN_NODE, &rx);
 		if (rc != ULMK_OK) {
 			board_console_printf(
 				"smp_can_demo: can_recv rc=%d\r\n", rc);
-			continue;
+			ulmk_thread_exit();
 		}
-
-		expect++;
-		g_taken = expect;
 
 		board_console_printf(
 			"smp_can_demo: CPU1 RX id=0x%X dlc=%u data=%02X %02X %02X %02X %02X %02X %02X %02X\r\n",
@@ -120,10 +126,13 @@ static void thr_rx_cpu1(void *arg)
 			      ((uint32_t)rx.data[2] << 16) |
 			      ((uint32_t)rx.data[3] << 24);
 			board_console_printf(
-				"smp_can_demo: CPU1 decoded seq=%u src_cpu=%u\r\n",
-				seq, (uint32_t)rx.data[7]);
+				"smp_can_demo: CPU%u decoded seq=%u src_cpu=%u\r\n",
+				ulmk_cpu_id(), seq, (uint32_t)rx.data[7]);
 		}
 		(void)board_leds_toggle(BOARD_LED_2);
+		if (ulmk_notif_signal(frame_consumed, 1u) != ULMK_OK) {
+			ulmk_thread_exit();
+		}
 	}
 }
 
@@ -150,19 +159,10 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 
 	(void)board_leds_set(BOARD_LED_1, 0);
 	(void)board_leds_set(BOARD_LED_2, 0);
-	g_posted = 0u;
-	g_taken = 0u;
-
-	attr.name       = "can_tx0";
-	attr.entry      = thr_tx_cpu0;
-	attr.arg        = NULL;
-	attr.priority   = 6u;
-	attr.stack_size = 2048u;
-	attr.privilege  = ULMK_PRIV_USER;
-	attr.cpu        = 0u;
-	tid = ulmk_thread_create(&attr);
-	if (tid == ULMK_TID_INVALID) {
-		board_console_puts("smp_can_demo: FAIL spawn TX\r\n");
+	frame_ready = ulmk_notif_create();
+	frame_consumed = ulmk_notif_create();
+	if (!frame_ready || !frame_consumed) {
+		board_console_puts("smp_can_demo: FAIL handoff notifications\r\n");
 		ulmk_thread_exit();
 	}
 
@@ -174,12 +174,20 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	attr.privilege  = ULMK_PRIV_USER;
 	attr.cpu        = 1u;
 	tid = ulmk_thread_create(&attr);
-	if (tid == ULMK_TID_INVALID) {
+	if (!tid || (int32_t)tid == ULMK_EPERM) {
 		board_console_puts("smp_can_demo: FAIL spawn RX\r\n");
 		ulmk_thread_exit();
 	}
 
-	board_console_puts(
-		"smp_can_demo: workers spawned — LED1=TX LED2=RX\r\n");
+	attr.name       = "can_tx0";
+	attr.entry      = thr_tx_cpu0;
+	attr.priority   = 6u;
+	attr.cpu        = 0u;
+	tid = ulmk_thread_create(&attr);
+	if (!tid || (int32_t)tid == ULMK_EPERM) {
+		board_console_puts("smp_can_demo: FAIL spawn TX\r\n");
+		ulmk_thread_exit();
+	}
+
 	ulmk_thread_exit();
 }
