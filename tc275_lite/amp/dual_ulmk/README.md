@@ -30,6 +30,7 @@ build_gate() {
   docker run --rm --user "$(id -u):$(id -g)" \
     -v "$PWD:/amp" -v "$(realpath ../ulmk):/workspace:ro" \
     -v "$(realpath ../ulmk_boards/tc275_lite):/board:ro" \
+    -v "$(realpath ../ulmk_boards/common):/common:ro" \
     -w /amp ulipe-microkernel:dev bash -ec '
       cmake -S /board/amp -B "build/tc275/$1" -G Ninja -DPROFILE="$1"
       cmake --build "build/tc275/$1"
@@ -129,7 +130,7 @@ exclusive access to the TC275 Lite and a [TAS session](../../scripts/README-open
 restricted to that kit. On the reference bench `udevadm info -q property -n /dev/ttyUSB1`
 identified `058b:0043`, serial `LK7WL3NX`, interface 01. Substitute your
 verified VCOM. Stop if the device is unexpected or busy. Close OpenOCD
-and serial clients; standalone helpers can terminate them. The BSP script
+and serial clients before starting a capture. The BSP script
 replaces application PFlash and opens ASCLIN0 at 115200 **after** flash
 and release. Do not program either CPU2 ELF separately.
 

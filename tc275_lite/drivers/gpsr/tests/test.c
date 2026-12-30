@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "_gpsr.h"
-#include "_route.h"
+#include <gpsr_route.h>
 
 #ifdef ULMK_TRICORE_BOOT_CPU
 _Static_assert(ULMK_BOARD_IRQ_KICK_SRC == 0xf0039044u && GPSR_TX == 0xf0039004u,
@@ -20,12 +20,15 @@ static const struct exchange {
 } script[] = {
 	{ 1, GPSR_KICK, ULMK_EINVAL },
 	{ 2, GPSR_OPEN, ULMK_EPERM },
+	{ 1, GPSR_OPEN, ULMK_EPERM },
 	{ 1, GPSR_OPEN, ULMK_OK },
 	{ 1, GPSR_OPEN, ULMK_EINVAL },
 	{ 2, GPSR_KICK, ULMK_EPERM },
 	{ 1, GPSR_KICK, ULMK_OK },
 	{ 0, 0, 0 },
 	{ 1, GPSR_CLOSE, ULMK_OK },
+	{ 0, 0, 0 },
+	{ 1, GPSR_OPEN, ULMK_EINVAL },
 	{ 1, GPSR_KICK, ULMK_EINVAL }
 };
 
@@ -36,6 +39,8 @@ static unsigned int pulses;
 static unsigned int signals;
 static bool acked;
 static bool enabled;
+static bool bound;
+static bool exhaust_notifs = true;
 
 static int receive(ulmk_recv_or_notif_result_t *res)
 {
@@ -60,9 +65,14 @@ static int irq(int nr, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
 	switch (nr) {
 	case ULMK_SYS_IRQ_BIND_HW:
 		assert(b == 11 && c == 0 && d == ULMK_BOARD_IRQ_KICK_SRC);
+		assert(!bound);
+		bound = true;
 		break;
 	case ULMK_SYS_IRQ_ENABLE:
-		assert(!enabled);
+		assert(bound && !enabled);
+		if (script[step].result == ULMK_EPERM) {
+			return ULMK_EPERM;
+		}
 		enabled = true;
 		break;
 	case ULMK_SYS_IRQ_ACK:
@@ -86,6 +96,10 @@ int mock_trap(int nr, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
 	switch (nr) {
 	case ULMK_SYS_EP_CREATE:
 		return 8;
+	case ULMK_SYS_EP_DESTROY:
+		assert(exhaust_notifs && a == 8);
+		exhaust_notifs = false;
+		break;
 	case ULMK_SYS_THREAD_SPAWN:
 		server = *(ulmk_thread_attr_t *)a;
 		assert(server.privilege == ULMK_PRIV_DRIVER && server.cpu == 0);
@@ -97,7 +111,7 @@ int mock_trap(int nr, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
 		msg->words[0] = (uint32_t)ULMK_EPERM;
 		return calls == GPSR_CLOSE ? ULMK_ETIMEOUT : ULMK_OK;
 	case ULMK_SYS_NOTIF_CREATE:
-		return 11;
+		return exhaust_notifs ? ULMK_NOTIF_INVALID : 11;
 	case ULMK_SYS_EP_RECV_OR_NOTIF:
 		assert(a == 8 && b == 11 && c == GPSR_RX);
 		return receive((ulmk_recv_or_notif_result_t *)d);
@@ -129,6 +143,7 @@ int main(void)
 {
 	assert(gpsr_kick(0) == ULMK_EINVAL);
 	assert(!gpsr_init(1, 1) && !gpsr_init(0, ULMK_TID_INVALID));
+	assert(!gpsr_init(0, 1) && gpsr_kick(0) == ULMK_EINVAL);
 	assert(gpsr_init(0, 1) == 9 && !gpsr_init(0, 2));
 	assert(gpsr_kick(1) == ULMK_EINVAL);
 	assert(gpsr_open(0, 12) == ULMK_EPERM);

@@ -8,7 +8,8 @@
 #include <ulmk_assymetric.h>
 #include <amp_topology.h>
 #include <board_config.h>
-#include <drivers/gpsr/src/_route.h>
+#include <gpsr_route.h>
+#include "_protocol.h"
 
 #define GATE_IRQ	AMP_PEER_0_IRQ
 #define GATE_DEPTH	4u
@@ -18,7 +19,6 @@
 #define GATE_PULSES	32u
 #define STREAM_OFFSET	8192u
 #define STREAM_BYTES	(GATE_BYTES - STREAM_OFFSET)
-#define STREAM_OP	30u
 #define STREAM_FRAMES	48u
 #define STREAM_BLOCK	(STREAM_FRAMES * 2u * sizeof(int16_t))
 #define STREAM_PERIOD	(ULMK_BOARD_FSTM_HZ / 1000u)

@@ -5,6 +5,7 @@
 #include <ulmk_assymetric.h>
 #include <gpsr.h>
 #include "_dual.h"
+#include "../_protocol.h"
 
 #define MAP_RW		(ULMK_PERM_READ | ULMK_PERM_WRITE)
 #define TIM0		(*(const volatile uint32_t *)ULMK_DT_AMP_TIME_BASE)
@@ -87,21 +88,9 @@ static int exchange(struct amp_link *link, void *ring)
 		return rc;
 	}
 	if (first) {
-		if (msg.type != AMP_HELLO || msg.slot || msg.seq || msg.service ||
-		    msg.op || msg.count || msg.status) {
-			return AMP_PROTOCOL;
-		}
-		msg.type = AMP_OFFER;
-		msg.op = 1;
-		msg.count = 1;
-		msg.words[0] = UINT32_MAX;
-		rc = amp_send(link, &msg);
-		msg.type = AMP_READY;
-		msg.op = 0;
-		msg.count = 0;
-	} else {
-		rc = local_echo(&msg);
+		return gate_accept(link, &msg);
 	}
+	rc = local_echo(&msg);
 	return rc == AMP_OK ? amp_send(link, &msg) : rc;
 }
 

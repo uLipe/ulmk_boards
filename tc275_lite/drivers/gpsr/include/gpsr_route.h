@@ -2,9 +2,17 @@
 #ifndef UL_GPSR_ROUTE_H
 #define UL_GPSR_ROUTE_H
 
-/* TC27D IfxSrc_reg.h: SR0 in each group is reserved for SMP. */
-#define GPSR01			0xf0039004u
-#define GPSR21			0xf0039044u
+/* BSP contract for the paired supervisor trap, not a userspace MMIO API.
+ * Both SDKs supply their own SRC inventory. SR0 stays reserved for SMP. */
+#ifndef __ASSEMBLER__
+#include <stdbool.h>
+#include <ulmk/resources.h>
+bool gpsr_route_prepare(bool bare_cpu2);
+void ulmk_board_irq_kick(void);
+#endif
+
+#define GPSR01			(ULMK_DT_SRC_BASE + 0x1004u)
+#define GPSR21			(ULMK_DT_SRC_BASE + 0x1044u)
 #define ULMK_BOARD_IRQ_KICK_TIN	ULMK_SYS_IRQ_KICK
 #define ULMK_BOARD_IRQ_KICK_RX	10u
 
@@ -17,12 +25,6 @@
 #else
 #define ULMK_BOARD_IRQ_KICK_SRC	GPSR01
 #define GPSR_TX			GPSR21
-#endif
-
-#ifndef __ASSEMBLER__
-#include <stdbool.h>
-bool gpsr_route_prepare(bool bare_cpu2);
-void ulmk_board_irq_kick(void);
 #endif
 
 #endif

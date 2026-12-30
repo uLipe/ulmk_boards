@@ -31,6 +31,7 @@ build_gate() {
   docker run --rm --user "$(id -u):$(id -g)" \
     -v "$PWD:/amp" -v "$(realpath ../ulmk):/workspace:ro" \
     -v "$(realpath ../ulmk_boards/tc275_lite):/board:ro" \
+    -v "$(realpath ../ulmk_boards/common):/common:ro" \
     -w /amp ulipe-microkernel:dev bash -ec '
       cmake -S /board/amp -B "build/tc275/$1" -G Ninja -DPROFILE="$1"
       cmake --build "build/tc275/$1"
@@ -136,8 +137,8 @@ Reserve o TC275 Lite e uma [sessão TAS](../../scripts/README-openocd.pt-BR.md)
 exclusivos para o kit. Na bancada de referência, `udevadm info -q property -n /dev/ttyUSB1`
 identificou `058b:0043`, número de série `LK7WL3NX`, interface 01.
 Substitua pela VCOM confirmada no seu kit. Pare se o dispositivo for
-inesperado ou estiver ocupado. Feche o OpenOCD e os clientes seriais;
-os auxiliares avulsos podem encerrá-los. O script do BSP substitui a
+inesperado ou estiver ocupado. Feche o OpenOCD e os clientes seriais
+antes de iniciar a captura. O script do BSP substitui a
 aplicação na PFlash e abre ASCLIN0 a 115200 **depois** de gravar e liberar
 a CPU. Não grave nenhum dos ELFs da CPU2 separadamente.
 

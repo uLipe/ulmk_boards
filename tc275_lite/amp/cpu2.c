@@ -18,24 +18,7 @@ static int handle(struct amp_message *msg)
 	int rc;
 
 	if (!ready) {
-		if (msg->type != AMP_HELLO || msg->slot || msg->seq || msg->service ||
-		    msg->op || msg->count || msg->status) {
-			return AMP_PROTOCOL;
-		}
-		msg->type = AMP_OFFER;
-		msg->service = 0;
-		msg->op = 1;
-		msg->count = 1;
-		msg->words[0] = UINT32_MAX;
-		msg->status = AMP_OK;
-		rc = amp_send(&link, msg);
-		if (rc != AMP_OK) {
-			return rc;
-		}
-		msg->type = AMP_READY;
-		msg->op = 0;
-		msg->count = 0;
-		rc = amp_send(&link, msg);
+		rc = gate_accept(&link, msg);
 		ready = rc == AMP_OK;
 		return rc;
 	} else if (msg->type == AMP_REQUEST) {
@@ -57,10 +40,7 @@ static int handle(struct amp_message *msg)
 static int consume(void)
 {
 	struct amp_stream_block block;
-	struct amp_message event = {
-		.type = AMP_EVENT, .session = link.session,
-		.op = STREAM_OP, .count = AMP_WORDS
-	};
+	struct amp_message event;
 	int32_t sum = 0;
 	uint32_t i;
 	int rc;
@@ -76,12 +56,7 @@ static int consume(void)
 	if (rc != AMP_OK) {
 		return rc;
 	}
-	event.words[0] = block.sequence;
-	event.words[1] = (uint32_t)sum;
-	event.words[2] = stream.stats.blocks;
-	event.words[3] = stream.stats.sequence_gaps;
-	event.words[4] = stream.stats.deadline_misses;
-	event.words[5] = stream.stats.max_publish_ticks;
+	event = stream_event(link.session, block.sequence, (uint32_t)sum, &stream.stats);
 	return amp_send(&link, &event);
 }
 

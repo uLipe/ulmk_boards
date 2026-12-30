@@ -362,9 +362,7 @@ struct stream_run {
 	uint32_t last;
 	uint32_t jitter;
 	uint32_t late;
-	uint32_t max_release;
-	uint32_t gaps;
-	uint32_t missed;
+	struct stream_report report;
 	uint16_t credits;
 };
 
@@ -421,17 +419,13 @@ static int stream_block(struct stream_run *run, struct amp_peer *peer,
 	if (rc != AMP_OK) {
 		return rc;
 	}
-	if (msg.type != AMP_EVENT || msg.service || msg.op != STREAM_OP || msg.status ||
-	    msg.count != AMP_WORDS || amp_dispatch(peer, &msg) != AMP_OK ||
-	    msg.words[0] != seq || msg.words[1] != sum || msg.words[2] != seq ||
-	    run->credits != GATE_DEPTH) {
+	if (run->credits != GATE_DEPTH ||
+	    stream_decode(&msg, seq, sum, &run->report) != AMP_OK ||
+	    amp_dispatch(peer, &msg) != AMP_OK) {
 		return AMP_PROTOCOL;
 	}
 	run->rtt[seq - 1] = end - published;
 	run->late += end - target > STREAM_PERIOD;
-	run->gaps = msg.words[3];
-	run->missed = msg.words[4];
-	run->max_release = msg.words[5];
 	record_period(run, seq, published);
 	return AMP_OK;
 }
@@ -461,11 +455,12 @@ static int stream_gate(struct amp_peer *peer, ulmk_notif_t events)
 	report_rtt("stream", run.rtt, STREAM_ROUNDS);
 	board_console_printf("AMP: stream blocks=%u credits=%u gaps=%u drops=%u overruns=%u "
 			     "misses=%u late=%u\n", run.stream.stats.blocks,
-			     (uint32_t)run.credits, run.gaps, run.stream.stats.dropped,
-			     run.stream.stats.overruns, run.missed, run.late);
+			     (uint32_t)run.credits, run.report.gaps, run.stream.stats.dropped,
+			     run.stream.stats.overruns, run.report.missed, run.late);
 	board_console_printf("AMP: period=%u span=%u jitter_max=%u release_max=%u ticks\n",
-			     STREAM_PERIOD, run.last - run.first, run.jitter, run.max_release);
-	return run.gaps || run.missed || run.late ? AMP_PROTOCOL : AMP_OK;
+			     STREAM_PERIOD, run.last - run.first, run.jitter,
+			     run.report.max_release);
+	return run.report.gaps || run.report.missed || run.late ? AMP_PROTOCOL : AMP_OK;
 }
 
 static int paced_stream(struct amp_peer *peer, ulmk_notif_t events)
