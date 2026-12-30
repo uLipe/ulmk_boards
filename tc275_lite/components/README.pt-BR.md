@@ -41,7 +41,7 @@ dos componentes usa `ULMK_CHIP_DIR`. Os ensaios com várias imagens ficam em
 | Componente e código | O que fazer e observar |
 |---|---|
 | [board_blinky](board_blinky/src/root_thread.c) | LED1/2 alternam a cada 100 ms. Envie `help`, `status`, `led1 on`, `led1 off`, `led2 on` ou `led2 off`. Procure `led1=` no estado. |
-| [gpio_led_notify](gpio_led_notify/src/root_thread.c) | Pressione Button1 em P00.7 para inverter os LEDs. Apesar do nome, a aplicação amostra `gpio_get()` a cada 20 ms e dorme entre chamadas. P00.7 não tem entrada ERU. |
+| [gpio_led_notify](gpio_led_notify/src/root_thread.c) | Pressione Button1 em P00.7 para inverter os LEDs. Apesar do nome, a aplicação amostra o GPIO a cada 20 ms e dorme entre chamadas. P00.7 não tem entrada ERU. |
 | [board_adc_pot](board_adc_pot/src/root_thread.c) | Gire o potenciômetro em AN0, VADC G0CH0. `pot raw=` varia a cerca de 5 Hz; o fundo de escala é 4095 e a estimativa de tensão usa 3300 mV. |
 | [board_pwm_led](board_pwm_led/src/root_thread.c) | Observe rampas opostas de brilho de cerca de 4 s. GTM TOM0 CH12/13 controla P00.5/P00.6 em nível baixo ativo a 1 kHz, com ciclo de trabalho em milésimos. |
 | [board_can_loopback](board_can_loopback/src/root_thread.c) | O nó 0 transmite ao nó 1, ambos em LBM. TX P20.8, RX P20.7 e `#NEN` do TLE9251 em P20.6 baixo continuam configurados. `loopback=0` seleciona a via externa e requer um barramento real. |
@@ -65,21 +65,21 @@ LEDs nesse callback. [board.cmake](../board.cmake) habilita
 
 ## Migre as quatro demos do Device Manager
 
-Retire o sufixo `_dm` da seleção salva e compile um componente nativo por
-imagem. Remova da raiz o adaptador, a busca no registro e o handle de classe.
-Confira `board_services_start(info)` uma única vez e inicie os drivers opcionais
-na raiz. Não inicie o GPIO duas vezes. Uma falha pode deixar servidores em
-execução: interrompa os consumidores dependentes em vez de repetir a partida.
+Retire o sufixo histórico `_dm` das seleções salvas. Cada raiz requer
+`ulmk_userspace_drivers` e seleciona um perfil do [DTS](../dts/board.dts).
+Chame `ulmk_device_manager_init(info)` uma vez na raiz. Pare se falhar;
+não inicie outro servidor GPIO nem repita uma partida parcial.
 
-| Selecione agora | Partida e chamadas nativas |
+| Componente | Perfil, caminho e cabeçalho |
 |---|---|
-| `board_adc_pot` | `adc_init(0u)`, `adc_config(0u)` e `adc_read(0u, &raw)`. Use `raw` só em caso de sucesso. |
-| `board_pwm_led` | `pwm_init(0u)` inicia o servidor. Use `pwm_config`, `pwm_enable` e `pwm_set_duty` em milésimos. Não há vínculo de hardware separado. |
-| `board_can_loopback` | `can_init(0u, 500000u, 1)`, depois `can_send` e `can_recv` com `can_frame_t`. Compare ID, DLC e dados. |
-| `gpio_led_notify` | Use o serviço GPIO já ativo com `gpio_config` e `gpio_get`. Aperte o botão para testar a mudança. |
+| `board_adc_pot` | `adc0` → `/dev/adc0`, `<ulmk/adc.h>` |
+| `board_pwm_led` | `pwm0` → `/dev/pwm0`, `<ulmk/pwm.h>` |
+| `board_can_loopback` | `can0` → `/dev/can0`, `<ulmk/can.h>` |
+| `gpio_led_notify` | `gpio0` → `/dev/gpio0`, `<ulmk/gpio.h>` |
 
-O [guia de drivers](../drivers/README.pt-BR.md) mostra como conferir o ID do servidor
-e o resultado da operação separadamente. Não são necessários headers de classe.
+Cada consumidor verifica `ulmk_device_open(path, &dev)` antes de usar o
+[cliente IPC tipado](../drivers/README.pt-BR.md). A abertura desses
+dispositivos PURE é local; só as operações contatam o servidor.
 
 ## Um kernel em três núcleos
 

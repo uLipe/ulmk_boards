@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: MIT
+include ../drivers.mk
+
 ULMK ?= /workspace
 BUILD ?= build
 TC := ../../tc275_lite
 WL := ../../witte_linum
 BASE := $(TC)/deps/illd_tc2x/src/TC27D/BaseSw
 DEPS := $(WL)/deps
-COMMON := ../../common/pwm/server.c ../../common/i2c/server.c
+COMMON := $(foreach d,pwm i2c,$(addprefix $(CLASSES)/$(d)/,client.c server.c))
 drivers = $(foreach d,pwm i2c,$(addprefix $(1)/drivers/$(d)/src/,client.c server.c hardware.c))
-includes = -I$(ULMK)/include -I$(1) -I$(1)/drivers/i2c/src \
+includes = -I$(ULMK)/include $(CLASS_INCLUDES) -I$(1) \
 	$(foreach d,pwm i2c pinmux dma,-I$(1)/drivers/$(d)/include)
 TC_FLAGS := $(call includes,$(TC)) -I$(BUILD)/tc \
 	-isystem $(TC)/deps -isystem $(BASE)/iLLD/TC27D/Tricore \

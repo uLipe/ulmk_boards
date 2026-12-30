@@ -4,8 +4,8 @@
  */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
+#include <ulmk_device.h>
 #include "board_console.h"
-#include "board_services.h"
 #include "board_sdram.h"
 #include "board_config.h"
 
@@ -16,7 +16,9 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	int ok;
 
 	ram = ulmk_boot_resource(info, ULMK_RESOURCE_ID_SDRAM);
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 
 	board_console_puts("\r\n");
 	board_console_puts("ulmk: Witte-Linum SDRAM smoke\r\n");

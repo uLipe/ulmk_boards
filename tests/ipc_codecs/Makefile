@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: MIT
+include ../drivers.mk
+
 ULMK ?= ../../../ulmk
 BUILD ?= build
 BOARDS := ../..
 TC := $(BOARDS)/tc275_lite
 WL := $(BOARDS)/witte_linum
 TESTS := $(BUILD)/tc275 $(BUILD)/witte
-CPPFLAGS += -I. -I$(BUILD) -I$(ULMK)/include
+CPPFLAGS += -I. -I$(BUILD) -I$(ULMK)/include $(CLASS_INCLUDES)
 CFLAGS += -std=c11 -O2 -Wall -Wextra -Werror -UNDEBUG
 
 .PHONY: all gen_config run clean

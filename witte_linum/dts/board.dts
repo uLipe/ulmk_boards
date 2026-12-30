@@ -12,6 +12,88 @@
 };
 
 / {
+	ulmk-devices {
+		base {
+			compatible = "ulmk,base";
+			ulmk,resources = "GPIO";
+		};
+		gpio0 {
+			compatible = "ulmk,gpio";
+			ulmk,class = "GPIO";
+			ulmk,path = "/dev/gpio0";
+			ulmk,depends-on = "base";
+			ulmk,resources = "GPIO";
+		};
+		uart0 {
+			compatible = "ulmk,uart";
+			ulmk,class = "UART";
+			ulmk,path = "/dev/uart0";
+			ulmk,depends-on = "base";
+			ulmk,resources = "USART1";
+			ulmk,config = <115200>;
+		};
+		adc0 {
+			compatible = "ulmk,adc";
+			ulmk,class = "ADC";
+			ulmk,path = "/dev/adc0";
+			ulmk,depends-on = "base";
+			ulmk,resources = "ADC1", "DMA1", "DMAMUX1";
+		};
+		can0 {
+			compatible = "ulmk,can";
+			ulmk,class = "CAN";
+			ulmk,path = "/dev/can0";
+			ulmk,depends-on = "base";
+			ulmk,resources = "FDCAN1", "CAN_RAM";
+			ulmk,config = <500000>;
+		};
+		can1 {
+			compatible = "ulmk,can";
+			ulmk,class = "CAN";
+			ulmk,path = "/dev/can1";
+			ulmk,instance = <1>;
+			ulmk,depends-on = "base";
+			ulmk,resources = "FDCAN2", "CAN_RAM";
+			ulmk,config = <500000>;
+		};
+		pwm0 {
+			compatible = "ulmk,pwm";
+			ulmk,class = "PWM";
+			ulmk,path = "/dev/pwm0";
+			ulmk,depends-on = "base";
+			ulmk,resources = "TIM4", "TIM12";
+		};
+		i2c0 {
+			compatible = "ulmk,i2c";
+			ulmk,class = "I2C";
+			ulmk,path = "/dev/i2c0";
+			ulmk,depends-on = "base";
+			ulmk,resources = "I2C3", "DMA1", "DMAMUX1";
+			ulmk,config = <400000>;
+		};
+		screen0 {
+			compatible = "ulmk,screen";
+			ulmk,class = "SCREEN";
+			ulmk,path = "/dev/screen0";
+			ulmk,depends-on = "pwm0";
+			ulmk,resources = "LTDC", "SDRAM";
+		};
+		input0 {
+			compatible = "ulmk,touch";
+			ulmk,class = "INPUT";
+			ulmk,path = "/dev/input0";
+			ulmk,depends-on = "i2c0";
+			ulmk,resources = "EXTI", "SYSCFG";
+		};
+		qspi0 {
+			compatible = "ulmk,qspi";
+			ulmk,custom;
+			ulmk,path = "/dev/qspi0";
+			ulmk,depends-on = "base";
+			ulmk,resources = "QSPI";
+		};
+	};
+
 	memory@24060000 {
 		device_type = "memory";
 		reg = <0x24060000 0x1ff00>;

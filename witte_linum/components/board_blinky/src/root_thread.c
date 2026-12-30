@@ -4,8 +4,8 @@
  */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
+#include <ulmk_device.h>
 #include "board_console.h"
-#include "board_services.h"
 #include "board_timer.h"
 #include "board_leds.h"
 
@@ -13,7 +13,9 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
 	int on;
 
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 
 	board_console_puts("\r\n");
 	board_console_puts("ulmk: Witte-Linum blinky (STM32H753ZI)\r\n");

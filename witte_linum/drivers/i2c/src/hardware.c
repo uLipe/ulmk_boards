@@ -3,7 +3,7 @@
 #include <pinmux.h>
 #include "board_ll.h"
 #include "stm32h7xx_ll_i2c.h"
-#include "../../../../common/i2c/_hardware.h"
+#include <i2c/_hardware.h>
 
 #define DMA_TIMEOUT_MS		10u
 #define STOP_TIMEOUT_MS		5u
@@ -76,23 +76,27 @@ int i2c_hw_init(struct i2c_bus *bus)
 	return ULMK_OK;
 }
 
-static int finish_phase(struct i2c_bus *bus, int rc)
+static int finish_phase(struct i2c_bus *bus, uint32_t expected, int rc)
 {
 	I2C_TypeDef *i2c = bus->controller;
 	uint32_t status = LL_I2C_ReadReg(i2c, ISR);
 	uint32_t bits;
 	int ack;
 
-	if (rc == ULMK_OK && !(status & (I2C_ISR_STOPF | I2C_ERRORS))) {
+	if (rc == ULMK_OK && !(status & (expected | I2C_ISR_STOPF | I2C_ERRORS))) {
 		rc = ulmk_notif_wait_timeout(bus->notif, 1u, &bits, STOP_TIMEOUT_MS);
 		status = LL_I2C_ReadReg(i2c, ISR);
 	}
+	/* TC stays asserted until START/STOP; mask it before rearming the IRQ. */
+	LL_I2C_DisableIT_TC(i2c);
 	/* A rejected address may prevent DMA completion altogether. */
 	if (status & I2C_ERRORS) {
 		rc = ULMK_EPERM;
 	} else if (status & I2C_ISR_NACKF) {
 		rc = ULMK_ESRCH;
-	} else if (!(status & I2C_ISR_STOPF) && rc == ULMK_OK) {
+	} else if (expected == I2C_ISR_TC && (status & I2C_ISR_STOPF)) {
+		rc = ULMK_EPERM;
+	} else if (!(status & expected) && rc == ULMK_OK) {
 		rc = ULMK_ETIMEOUT;
 	}
 	if (rc != ULMK_OK) {
@@ -109,8 +113,8 @@ static int finish_phase(struct i2c_bus *bus, int rc)
 	return ack;
 }
 
-int i2c_hw_phase(struct i2c_bus *bus, uint8_t addr7, uint8_t *data,
-		 uint8_t len, bool read)
+static int transfer(struct i2c_bus *bus, uint8_t addr7, uint8_t *data,
+		    uint8_t len, bool read, uint32_t mode)
 {
 	I2C_TypeDef *i2c = bus->controller;
 	uint8_t slot = read ? ULMK_BOARD_DMA_SLOT_I2C_RX : ULMK_BOARD_DMA_SLOT_I2C_TX;
@@ -118,9 +122,6 @@ int i2c_hw_phase(struct i2c_bus *bus, uint8_t addr7, uint8_t *data,
 	uintptr_t reg;
 	int rc = ULMK_OK;
 
-	if (LL_I2C_IsActiveFlag_BUSY(i2c)) {
-		return ULMK_EDEADLK;
-	}
 	LL_I2C_WriteReg(i2c, ICR, I2C_CLEAR);
 	if (len) {
 		/* DMA consumes a physical address, not the server's MMIO mapping. */
@@ -128,14 +129,40 @@ int i2c_hw_phase(struct i2c_bus *bus, uint8_t addr7, uint8_t *data,
 					    dir);
 		rc = dma_arm(slot, reg, read ? NULL : data, len);
 		if (rc != ULMK_OK) {
-			return rc;
+			return finish_phase(bus, I2C_ISR_STOPF, rc);
 		}
 	}
-	LL_I2C_HandleTransfer(i2c, addr7 << 1, LL_I2C_ADDRSLAVE_7BIT, len,
-			      LL_I2C_MODE_AUTOEND, read ? LL_I2C_GENERATE_START_READ :
-							  LL_I2C_GENERATE_START_WRITE);
+	if (mode == LL_I2C_MODE_SOFTEND) {
+		LL_I2C_EnableIT_TC(i2c);
+	}
+	LL_I2C_HandleTransfer(i2c, addr7 << 1, LL_I2C_ADDRSLAVE_7BIT, len, mode,
+			      read ? LL_I2C_GENERATE_START_READ : LL_I2C_GENERATE_START_WRITE);
 	if (len) {
 		rc = dma_wait(slot, read ? data : NULL, read ? len : 0u, DMA_TIMEOUT_MS);
 	}
-	return finish_phase(bus, rc);
+	return finish_phase(bus, mode == LL_I2C_MODE_SOFTEND ? I2C_ISR_TC : I2C_ISR_STOPF, rc);
+}
+
+int i2c_hw_phase(struct i2c_bus *bus, uint8_t addr7, uint8_t *data,
+		 uint8_t len, bool read)
+{
+	if (LL_I2C_IsActiveFlag_BUSY((I2C_TypeDef *)bus->controller)) {
+		return ULMK_EDEADLK;
+	}
+	return transfer(bus, addr7, data, len, read, LL_I2C_MODE_AUTOEND);
+}
+
+int i2c_hw_write_read(struct i2c_bus *bus, uint8_t addr7, uint8_t *data,
+		      uint8_t wlen, uint8_t rlen)
+{
+	int rc;
+
+	if (LL_I2C_IsActiveFlag_BUSY((I2C_TypeDef *)bus->controller)) {
+		return ULMK_EDEADLK;
+	}
+	rc = transfer(bus, addr7, data, wlen, false, LL_I2C_MODE_SOFTEND);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	return transfer(bus, addr7, data, rlen, true, LL_I2C_MODE_AUTOEND);
 }

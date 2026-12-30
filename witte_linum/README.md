@@ -8,7 +8,8 @@ graphics, check that the root thread actually received external memory.
 
 ## Prepare the bench
 
-Keep `ulmk` and `ulmk_boards` side by side. Add `ulmk_apps` for graphics
+Keep `ulmk`, `ulmk_boards` and `ulmk_userspace_drivers` side by side.
+Add `ulmk_apps` for graphics
 and silicon cases. Use Python 3 and Docker for the build. These are bench
 instructions; physical validation of the migration is pending.
 On the host, connect [J-Link over SWD](jlink/README.md)
@@ -75,8 +76,8 @@ build_linum display_hello && "$CAP" "$ELF" 'display_hello: PASS' 5
 build_linum display_touch && "$CAP" "$ELF" 'press' 10
 ```
 
-The first uses `BOARD_PANEL_DISPLAY` for a blue frame. The second uses
-`BOARD_PANEL_TOUCH` without the display or backlight; touch and release
+The first opens `/dev/screen0` for a blue frame. The second opens
+`/dev/input0` without the display or backlight; touch and release
 the panel to see `press` and `release`. For the LVGL
 9.5 DIRECT dual-buffer benchmark, initialize the **apps** submodule:
 
@@ -119,7 +120,7 @@ build_linum silicon_device_manager &&
     "$BOARD/scripts/hil-silicon-device-manager.sh" "$ELF"
 ```
 
-`silicon_device_manager` runs the generic component with simulated servers,
+`silicon_device_manager` exercises the optional generic protocol with simulated servers,
 not the panel drivers. Use the graphics examples to check real hardware.
 
 If LD1 blinks but RTT is empty, stop other probe clients, check the

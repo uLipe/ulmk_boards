@@ -13,7 +13,7 @@
 | Did a peripheral work? | Capture the board component and check the physical result. A banner only proves startup. |
 | Did latency change? | Compare release captures, separate from the `silicon_wcet` smoke test. |
 
-Use sibling `ulmk`, `ulmk_apps` and `ulmk_boards` checkouts, the ulmk
+Use sibling `ulmk`, `ulmk_apps`, `ulmk_boards` and `ulmk_userspace_drivers` checkouts, the ulmk
 dev image, [iLLD](../deps/README.md) and [TAS](README-openocd.md).
 Host UART captures require Python 3 with pySerial. Keep `fuser`, `flock`
 and `pgrep` available. Run the commands below from **`ulmk`** on the host.
@@ -87,7 +87,7 @@ sets the default GDB port to 3333. Use an absolute ELF path for Docker mounts.
 | IPC and interrupts | [ipc_pi](hil-silicon-ipc-pi.sh), [recv_or_notif_race](hil-silicon-recv-or-notif-race.sh), [irq_stress](hil-silicon-irq-stress.sh) |
 | Load and services | [stress](hil-silicon-stress.sh), [wcet](hil-silicon-wcet.sh), [device_manager](hil-silicon-device-manager.sh), [smp_smoke](hil-silicon-smp-smoke.sh) |
 
-`silicon_device_manager` selects the generic component and its own simulated
+`silicon_device_manager` uses the optional generic protocol and its own simulated
 servers in a separate image. A pass is not a peripheral or BSP integration test.
 
 For `silicon_smp_ipc` use the UART runner; there is no matching RAM-log

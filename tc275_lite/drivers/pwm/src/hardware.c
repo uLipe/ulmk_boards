@@ -3,7 +3,7 @@
 #include <pwm.h>
 #include "IfxGtm_reg.h"
 #include "Gtm/Std/IfxGtm_Tom.h"
-#include "../../../../common/pwm/_hardware.h"
+#include <pwm/_hardware.h>
 
 struct tom_route {
 	pinmux_cfg_t pad;

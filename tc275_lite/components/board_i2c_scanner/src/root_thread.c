@@ -5,12 +5,8 @@
 
 #include <stdint.h>
 #include <ulmk/microkernel.h>
-#include <i2c.h>
-#include "board_config.h"
+#include <ulmk/i2c.h>
 #include "board_console.h"
-#include "board_services.h"
-
-#define I2C_NODE		0u
 
 static void put_hex2(uint8_t v)
 {
@@ -29,22 +25,24 @@ static void put_hex2(uint8_t v)
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
-	ulmk_tid_t tid;
+	ulmk_dev_t dev;
 	uint8_t addr;
 	uint8_t col;
 	uint32_t found;
 	int rc;
 	int failure = ULMK_OK;
 
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 
 	board_console_puts("\r\n");
 	board_console_puts(
 		"ulmk: TC275 Lite I2C scanner (I2C0 P15.4/P15.5)\r\n");
 
-	tid = i2c_init(I2C_NODE, ULMK_BOARD_I2C0_BITRATE_HZ);
-	if (tid == ULMK_TID_INVALID) {
-		board_console_puts("i2c_init failed\r\n");
+	rc = ulmk_device_open("/dev/i2c0", &dev);
+	if (rc != ULMK_OK) {
+		board_console_printf("open /dev/i2c0 failed rc=%d\r\n", rc);
 		ulmk_thread_exit();
 	}
 
@@ -67,7 +65,7 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 			/* I2C0 owns the 5 ms IRQ deadline and recovery. Never
 			 * start a new address after an uncertain completion.
 			 */
-			rc = i2c_probe(I2C_NODE, addr);
+			rc = ulmk_i2c_probe(&dev, addr);
 			if (rc == ULMK_OK) {
 				put_hex2(addr);
 				board_console_putc(' ');

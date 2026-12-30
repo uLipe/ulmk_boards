@@ -6,10 +6,9 @@
 #include <Multican/Std/IfxMultican.h>
 
 static Ifx_CAN can;
-static uint32_t ticks;
 static unsigned int waits;
 static unsigned int acks;
-static bool during_ack;
+static bool pending;
 static bool keep_busy;
 
 enum event {
@@ -17,14 +16,19 @@ enum event {
 	RX,
 	BOTH,
 	STALE,
-	TIMEOUT,
+	RX_TIMEOUT,
 };
 
 static enum event events[3];
 
-uint32_t board_timer_now_ticks(void)
+static uint32_t drain(ulmk_notif_t n, uint32_t mask)
 {
-	return ticks;
+	uint32_t bits = pending ? 1u : 0u;
+
+	assert(n == 3u && mask == 1u && !can.MO[1].FCR.B.RXIE);
+	assert(acks && !can.MO[0].CTR.B.SETTXRQ);
+	pending = false;
+	return bits;
 }
 
 static int wait_irq(ulmk_notif_t n, uint32_t mask, uint32_t *bits, uint32_t ms)
@@ -33,27 +37,26 @@ static int wait_irq(ulmk_notif_t n, uint32_t mask, uint32_t *bits, uint32_t ms)
 
 	assert(n == 3u && mask == 1u && waits < 3u);
 	if (ms) {
-		assert(ms == 20u - waits * 3u);
-		if (!waits) {
-			assert(can.MO[0].CTR.B.SETTXRQ);
-		}
+		assert(ms == 20u && !pending && can.MO[0].CTR.B.SETTXRQ);
+		assert(!can.MO[1].FCR.B.RXIE && can.MO[0].FCR.B.TXIE);
+	} else {
+		assert(can.MO[1].FCR.B.RXIE);
 	}
 	event = events[waits++];
-	ticks += 300000u; /* 3 ms at 100 MHz */
 	can.MO[0].STAT.U = 0u;
 	can.MO[0].STAT.B.TXRQ = ms != 0;
-	if (event == TIMEOUT) {
+	if (event == RX || event == BOTH || event == RX_TIMEOUT) {
+		can.MO[1].DATAL.U = 0x04030201u;
+		can.MO[1].DATAH.U = 0xbebafecau;
+		can.MO[1].STAT.B.NEWDAT = 1u;
+		can.MO[1].STAT.B.RXPND = can.MO[1].FCR.B.RXIE;
+	}
+	if (event == RX_TIMEOUT) {
 		return ULMK_ETIMEOUT;
 	}
 	if (event == TX || event == BOTH) {
 		can.MO[0].STAT.B.TXRQ = 0u;
 		can.MO[0].STAT.B.TXPND = 1u;
-	}
-	if (event == RX || event == BOTH) {
-		can.MO[1].DATAL.U = 0x04030201u;
-		can.MO[1].DATAH.U = 0xbebafecau;
-		can.MO[1].STAT.B.NEWDAT = 1u;
-		can.MO[1].STAT.B.RXPND = 1u;
 	}
 	*bits = 1u;
 	return ULMK_OK;
@@ -73,9 +76,6 @@ static int ack(uint8_t srpn)
 	if (can.MO[0].CTR.B.RESTXPND) {
 		can.MO[0].STAT.U = 0u;
 	}
-	if (during_ack && acks == 1u) {
-		can.MO[0].STAT.U = 2u;
-	}
 	return ULMK_OK;
 }
 
@@ -94,7 +94,10 @@ static int sleep_ms(uint32_t ms)
 }
 
 #include "_startup.h"
+#define ulmk_ep_call_timeout(ep, msg, ms) \
+	(assert((ms) == 100u), test_call(ep, msg))
 #define ulmk_sleep_ms sleep_ms
+#define ulmk_notif_poll drain
 #define ulmk_notif_wait_timeout wait_irq
 #define ulmk_notif_wait(n, mask, bits) wait_irq(n, mask, bits, 0u)
 #define ulmk_irq_ack ack
@@ -115,9 +118,8 @@ static void setup(bool loopback)
 	inst.irq_notif = 3u;
 	inst.cfg.loopback = loopback;
 	inst.cfg.rx_alti = 1u;
-	ticks = UINT32_MAX - 100000u;
 	waits = acks = 0u;
-	during_ack = false;
+	pending = false;
 	assert(hw_start(&inst.hw, &inst.cfg, 500000u) == ULMK_OK);
 	assert(can.N[0].BTR.U == 0x3ec9u && can.N[0].PCR.B.RXSEL == 1u);
 	assert(can.N[0].PCR.B.LBM == loopback && can.N[1].PCR.B.LBM == loopback);
@@ -130,8 +132,40 @@ static void setup(bool loopback)
 
 static ulmk_tid_t init(void)
 {
+#ifdef ULMK_USERSPACE_DRIVERS
+	const ulmk_boot_info_t info = {0};
+	struct ulmk_device_desc desc = { .config = 500000u | ULMK_CAN_LOOPBACK };
+	struct ulmk_device_binding binding = {0};
+
+	if (ulmk_start_can(&desc, &info, &binding) != ULMK_OK) {
+		assert(!binding.ep && !binding.server);
+		return ULMK_TID_INVALID;
+	}
+	assert(binding.ep == 2u && g_args[0].cfg.loopback && g_args[0].bitrate == 500000u);
+	return binding.server;
+#else
 	return can_init(0u, 500000u, 1);
+#endif
 }
+
+#ifdef ULMK_USERSPACE_DRIVERS
+static void check_filter(void)
+{
+	ulmk_msg_t msg = { .label = 3u, .words = { 0x123u, 0x7f0u } };
+	ulmk_msg_t reply = {0};
+
+	assert(dispatch(&inst, &msg, &reply) == ULMK_OK);
+	assert(IfxMultican_MsgObj_getMessageId(inst.hw.rx) == 0x123u);
+	assert(inst.hw.rx->AMR.B.MIDE && inst.hw.rx->AMR.B.AM == 0x7f0u << 18);
+	msg.words[1] = 0x800u;
+	assert(dispatch(&inst, &msg, &reply) == ULMK_EINVAL);
+	assert(inst.hw.rx->AMR.B.AM == 0x7f0u << 18);
+	msg.label = CAN_MSG_SEND;
+	msg.words[0] = 0x800u;
+	msg.words[1] = 8u;
+	assert(dispatch(&inst, &msg, &reply) == ULMK_EINVAL);
+}
+#endif
 
 static void check_rx(void)
 {
@@ -146,13 +180,25 @@ int main(void)
 {
 	expected_irq = 6u;
 	expected_src = 0xf0038900u;
-	expected_resources = (1u << 2) | (1u << 21);
+	expected_resources = ULMK_BOARD_RESOURCE(CAN);
 	check_startup(init, g_can_eps);
 
+#ifdef ULMK_USERSPACE_DRIVERS
+	setup(true);
+	assert(!inst.hw.rx->AMR.B.AM && inst.hw.rx->AMR.B.MIDE);
+	check_filter();
+#endif
+	setup(false);
+	can.N[0].SR.B.BOFF = 1u;
+	assert(send_frame(&inst, &frame) == ULMK_ECANCELED && !waits);
+	setup(false);
+	events[0] = STALE;
+	assert(send_frame(&inst, &frame) == ULMK_ECANCELED && waits == 1u);
+	assert(can.MO[1].FCR.B.RXIE);
 	setup(false);
 	events[0] = TX;
 	assert(send_frame(&inst, &frame) == ULMK_OK);
-	assert(waits == 1 && acks == 1 && !can.MO[1].STAT.B.NEWDAT);
+	assert(waits == 1 && acks == 2 && !can.MO[1].STAT.B.NEWDAT);
 	assert(can.MO[0].DATAH.U == 0xbebafecau);
 	events[1] = RX;
 	check_rx();
@@ -161,30 +207,16 @@ int main(void)
 	events[0] = BOTH;
 	assert(send_frame(&inst, &frame) == ULMK_OK);
 	check_rx();
-	assert(waits == 1 && acks == 1);
-
-	setup(true);
-	events[0] = RX;
-	events[1] = TX;
-	assert(send_frame(&inst, &frame) == ULMK_OK);
-	check_rx();
-	assert(waits == 2 && acks == 2);
-
-	setup(true);
-	during_ack = true;
-	assert(send_frame(&inst, &frame) == ULMK_OK);
 	assert(waits == 1 && acks == 2);
-	check_rx();
 
 	setup(false);
-	events[0] = RX;
-	events[1] = TIMEOUT;
+	events[0] = RX_TIMEOUT;
 	assert(send_frame(&inst, &frame) == ULMK_ETIMEOUT);
-	assert(send_frame(&inst, &frame) == ULMK_ETIMEOUT && waits == 2);
+	assert(can.MO[1].FCR.B.RXIE);
+	assert(send_frame(&inst, &frame) == ULMK_ETIMEOUT && waits == 1);
 	check_rx();
 	can.MO[0].STAT.U = 2u; /* previous TX completed after timeout */
-	waits = 0u;
-	events[0] = STALE;
+	pending = true;
 	events[1] = TX;
 	assert(send_frame(&inst, &frame) == ULMK_OK && waits == 2);
 

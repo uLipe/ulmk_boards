@@ -17,6 +17,9 @@ static void dispatch(const ulmk_msg_t *msg, ulmk_msg_t *reply)
 	int rc;
 
 	switch (msg->label) {
+	case TOUCH_MSG_INFO:
+		touch_pack_info(reply);
+		return;
 	case TOUCH_MSG_WAIT:
 		rc = touch_hw_wait(touch_notif, touch_timeout(msg));
 		break;

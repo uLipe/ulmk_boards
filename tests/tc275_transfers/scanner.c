@@ -5,10 +5,14 @@
 #include <stdio.h>
 #include <string.h>
 #include <ulmk/microkernel.h>
+#include <i2c/_protocol.h>
 #include <I2c/Std/IfxI2c.h>
 
 static Ifx_I2C controller;
 static jmp_buf root_exit;
+static const ulmk_boot_info_t boot;
+static bool started;
+static bool opened;
 static uint32_t acks;
 static uint32_t last_probe;
 static uint32_t found;
@@ -46,25 +50,35 @@ static int ack_irq(uint8_t irq)
 #include <drivers/i2c/src/hardware.c>
 #include <components/board_i2c_scanner/src/root_thread.c>
 
-ulmk_tid_t i2c_init(uint8_t n, uint32_t hz)
+int ulmk_device_manager_init(const ulmk_boot_info_t *info)
 {
-	assert(n == 0 && hz == ULMK_BOARD_I2C0_BITRATE_HZ);
-	return 4u;
+	assert(info == &boot && !started);
+	started = true;
+	return ULMK_OK;
 }
 
-int i2c_probe(uint8_t n, uint8_t addr)
+int ulmk_device_open(const char *path, ulmk_dev_t *dev)
+{
+	assert(started && !opened && !strcmp(path, "/dev/i2c0"));
+	opened = true;
+	*dev = (ulmk_dev_t){
+		.ep = 4u, .class = ULMK_DEV_CLASS_I2C, .flags = ULMK_DEV_F_PURE,
+	};
+	return ULMK_OK;
+}
+
+int test_call(ulmk_ep_t ep, ulmk_msg_t *msg)
 {
 	struct i2c_bus bus = { .controller = (void *)&controller, .notif = 2u, .irq = 7u };
+	struct i2c_request req;
 
-	assert(n == 0 && addr == last_probe + 1 && addr <= 0x51);
+	assert(opened && ep == 4u && msg->label == I2C_MSG_WRITE);
+	assert(i2c_unpack_request(msg, &req) == ULMK_OK && !req.wlen);
+	assert(req.addr7 == last_probe + 1 && req.addr7 <= 0x51);
 	assert(acks == last_probe);
-	last_probe = addr;
-	return i2c_hw_phase(&bus, addr, NULL, 0u, false);
-}
-
-void board_services_init(const ulmk_boot_info_t *info)
-{
-	(void)info;
+	last_probe = req.addr7;
+	i2c_pack_status(msg, i2c_hw_phase(&bus, req.addr7, NULL, 0u, false));
+	return ULMK_OK;
 }
 
 void board_console_putc(char c)
@@ -92,7 +106,7 @@ void board_console_printf(const char *format, ...)
 int main(void)
 {
 	if (!setjmp(root_exit)) {
-		ulmk_root_thread(NULL);
+		ulmk_root_thread(&boot);
 	}
 	assert(last_probe == 0x51u && acks == last_probe);
 	assert(found == 1 && skipped == 46 && timeouts == 1);

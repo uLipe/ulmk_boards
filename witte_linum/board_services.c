@@ -10,6 +10,68 @@
 #include <pinmux.h>
 #include <pwm.h>
 #include <touch.h>
+#ifdef ULMK_USERSPACE_DRIVERS
+#include <ulmk/driver.h>
+#endif
+
+static int panel_memory(const ulmk_boot_info_t *info)
+{
+	const ulmk_boot_resource_t *ram;
+
+	ram = ulmk_boot_resource(info, ULMK_RESOURCE_ID_SDRAM);
+	if (!ulmk_boot_resource(info, ULMK_RESOURCE_ID_LTDC) ||
+	    !ram || ram->kind != ULMK_RESOURCE_SDRAM ||
+	    ram->base != ULMK_BOARD_SDRAM_BASE || ram->size != DISPLAY_FB_MAP_SIZE) {
+		return ULMK_ESRCH;
+	}
+	return ULMK_OK;
+}
+
+static int backlight_on(void)
+{
+	int rc;
+
+	rc = pwm_config(ULMK_BOARD_PWM_BACKLIGHT, 1000u, 800u);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	return pwm_enable(ULMK_BOARD_PWM_BACKLIGHT, 1);
+}
+
+#ifdef ULMK_USERSPACE_DRIVERS
+int ulmk_start_screen(const struct ulmk_device_desc *desc,
+		      const ulmk_boot_info_t *info, struct ulmk_device_binding *out)
+{
+	int rc;
+
+	rc = panel_memory(info);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	out->server = display_init(desc->instance);
+	if (out->server == ULMK_TID_INVALID) {
+		return ULMK_ENOMEM;
+	}
+	out->ep = display_ep();
+	rc = display_on(1);
+	return rc == ULMK_OK ? backlight_on() : rc;
+}
+
+int ulmk_start_touch(const struct ulmk_device_desc *desc,
+		     const ulmk_boot_info_t *info, struct ulmk_device_binding *out)
+{
+	int rc;
+
+	(void)info;
+	rc = i2c_probe(0u, ULMK_BOARD_TOUCH_ADDR7);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	out->server = touch_init(desc->instance);
+	out->ep = touch_ep();
+	return out->server == ULMK_TID_INVALID ? ULMK_ENOMEM : ULMK_OK;
+}
+#endif
 
 static int start_display(void)
 {
@@ -25,11 +87,7 @@ static int start_display(void)
 	if (pwm_init(0u) == ULMK_TID_INVALID) {
 		return ULMK_ENOMEM;
 	}
-	rc = pwm_config(ULMK_BOARD_PWM_BACKLIGHT, 1000u, 800u);
-	if (rc != ULMK_OK) {
-		return rc;
-	}
-	return pwm_enable(ULMK_BOARD_PWM_BACKLIGHT, 1);
+	return backlight_on();
 }
 
 static int start_touch(void)
@@ -52,17 +110,10 @@ static int start_touch(void)
 
 static int start_panel(const ulmk_boot_info_t *info, uint32_t services)
 {
-	const ulmk_boot_resource_t *ram;
 	int rc;
 
-	if (services & BOARD_PANEL_DISPLAY) {
-		ram = ulmk_boot_resource(info, ULMK_RESOURCE_ID_SDRAM);
-		if (!ulmk_boot_resource(info, ULMK_RESOURCE_ID_LTDC) ||
-		    !ram || ram->kind != ULMK_RESOURCE_SDRAM ||
-		    ram->base != ULMK_BOARD_SDRAM_BASE ||
-		    ram->size != DISPLAY_FB_MAP_SIZE) {
-			return ULMK_ESRCH;
-		}
+	if ((services & BOARD_PANEL_DISPLAY) && panel_memory(info) != ULMK_OK) {
+		return ULMK_ESRCH;
 	}
 	rc = board_timer_init();
 	if (rc != ULMK_OK) {

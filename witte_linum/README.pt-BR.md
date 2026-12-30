@@ -8,7 +8,8 @@ desenhar na tela, confira se a thread raiz recebeu a memória externa.
 
 ## Prepare a bancada
 
-Mantenha `ulmk` e `ulmk_boards` lado a lado. Acrescente `ulmk_apps` para os
+Mantenha `ulmk`, `ulmk_boards` e `ulmk_userspace_drivers` lado a lado.
+Acrescente `ulmk_apps` para os
 casos gráficos e de silício. Use Python 3 e Docker para o build. Estas são
 instruções de bancada; a validação física da migração está pendente.
 No host, conecte o [J-Link via SWD](jlink/README.pt-BR.md)
@@ -76,8 +77,8 @@ build_linum display_hello && "$CAP" "$ELF" 'display_hello: PASS' 5
 build_linum display_touch && "$CAP" "$ELF" 'press' 10
 ```
 
-A primeira usa `BOARD_PANEL_DISPLAY` para exibir um quadro azul. A segunda
-usa `BOARD_PANEL_TOUCH` sem tela nem luz de fundo; toque no painel e solte
+A primeira abre `/dev/screen0` para exibir um quadro azul. A segunda
+abre `/dev/input0` sem tela nem luz de fundo; toque no painel e solte
 para ver `press` e `release`. Para
 o benchmark do LVGL 9.5 em modo DIRECT com dois buffers, inicialize o
 submódulo de **aplicações**:
@@ -121,7 +122,7 @@ build_linum silicon_device_manager &&
     "$BOARD/scripts/hil-silicon-device-manager.sh" "$ELF"
 ```
 
-`silicon_device_manager` usa o componente genérico com servidores simulados,
+`silicon_device_manager` exercita o protocolo genérico opcional com servidores simulados,
 sem os drivers do painel. Use os exemplos gráficos para testar o hardware real.
 
 Se LD1 piscar mas o RTT vier vazio, feche outros clientes do depurador,

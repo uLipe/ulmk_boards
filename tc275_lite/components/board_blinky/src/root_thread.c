@@ -8,10 +8,10 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <ulmk/microkernel.h>
+#include <ulmk_device.h>
 #include <ulmk/linker.h>
 #include "board_console.h"
 
-void board_services_init(const ulmk_boot_info_t *info);
 void board_timer_sleep_us(uint32_t us);
 int board_leds_set(uint32_t led, int on);
 int board_leds_get(uint32_t led, int *on);
@@ -104,7 +104,9 @@ static void sleep_with_shell(uint32_t us)
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 
 	board_console_puts("\n");
 	board_console_puts("ulmk Microkernel sample: TC275 Lite blinky\n\r");

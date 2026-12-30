@@ -14,15 +14,18 @@
  */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
+#ifdef ULMK_USERSPACE_DRIVERS
+#include <ulmk/can.h>
+#include <ulmk/driver.h>
+#endif
 #include <pinmux.h>
 #include "can_internal.h"
 #include "board_config.h"
-#include "board_timer.h"
 
 #define CAN_STACK		2048u
 #define CAN_NOTIF_BIT		0u
+#define CAN_START_TIMEOUT_MS	100u
 #define CAN_TX_TIMEOUT_MS	20u
-#define CAN_TICKS_PER_MS	(ULMK_BOARD_FSTM_HZ / 1000u)
 #define CAN_SRPN		ULMK_BOARD_IRQ_CAN0
 #define CAN_SRC			ULMK_BOARD_SRC_CAN0_INT0
 
@@ -39,43 +42,43 @@ struct can_inst {
 ulmk_ep_t g_can_eps[CAN_MAX] __attribute__((section(".user_bss")));
 static struct can_inst g_args[CAN_MAX] __attribute__((section(".user_bss")));
 
-static int send_frame(const struct can_inst *inst, const can_frame_t *f)
+static int transmit(const struct can_inst *inst)
 {
-	uint32_t start;
-	uint32_t elapsed_ms;
 	uint32_t bits;
 	bool sent;
+	int rc;
+
+	/* With RX masked and TXRQ clear, any latched notification is old. */
+	rc = service_irq(&inst->hw, NULL);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	(void)ulmk_notif_poll(inst->irq_notif, 1u << CAN_NOTIF_BIT);
+	request_tx(&inst->hw);
+	rc = ulmk_notif_wait_timeout(inst->irq_notif, 1u << CAN_NOTIF_BIT,
+				     &bits, CAN_TX_TIMEOUT_MS);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	rc = service_irq(&inst->hw, &sent);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	return sent ? ULMK_OK : ULMK_ECANCELED;
+}
+
+static int send_frame(const struct can_inst *inst, const can_frame_t *f)
+{
 	int rc;
 
 	rc = prepare_tx(&inst->hw, f);
 	if (rc != ULMK_OK) {
 		return rc;
 	}
-	start = board_timer_now_ticks();
-	request_tx(&inst->hw);
-
-	for (;;) {
-		elapsed_ms = (board_timer_now_ticks() - start) / CAN_TICKS_PER_MS;
-		if (elapsed_ms >= CAN_TX_TIMEOUT_MS) {
-			return ULMK_ETIMEOUT;
-		}
-		rc = ulmk_notif_wait_timeout(inst->irq_notif, 1u << CAN_NOTIF_BIT,
-					     &bits, CAN_TX_TIMEOUT_MS - elapsed_ms);
-		if (rc != ULMK_OK) {
-			return rc;
-		}
-		rc = service_irq(&inst->hw, &sent);
-		if (rc != ULMK_OK) {
-			return rc;
-		}
-		if (sent) {
-			return ULMK_OK;
-		}
-		/* ACK clears SRC.SRR, including a pulse arriving while masked. */
-		if (tx_complete(&inst->hw)) {
-			return service_irq(&inst->hw, NULL);
-		}
-	}
+	rx_interrupt(&inst->hw, false);
+	rc = transmit(inst);
+	rx_interrupt(&inst->hw, true);
+	return rc;
 }
 
 static int receive_frame(const struct can_inst *inst, can_frame_t *frame)
@@ -106,6 +109,10 @@ static int dispatch(const struct can_inst *inst, const ulmk_msg_t *msg,
 		    ulmk_msg_t *reply)
 {
 	can_frame_t frame;
+#ifdef ULMK_USERSPACE_DRIVERS
+	uint32_t id;
+	uint32_t mask;
+#endif
 	int rc;
 
 	switch (msg->label) {
@@ -126,7 +133,15 @@ static int dispatch(const struct can_inst *inst, const ulmk_msg_t *msg,
 		}
 		return rc;
 	default:
+#ifdef ULMK_USERSPACE_DRIVERS
+		rc = ulmk_can_decode_filter(msg, &id, &mask);
+		if (rc == ULMK_OK) {
+			hw_set_filter(&inst->hw, id, mask);
+		}
+		return rc;
+#else
 		return ULMK_EINVAL;
+#endif
 	}
 }
 
@@ -135,10 +150,6 @@ static int start_controller(struct can_inst *inst)
 	int rc;
 
 	rc = map_controller(&inst->hw);
-	if (rc != ULMK_OK) {
-		return rc;
-	}
-	rc = board_timer_map_clock();
 	if (rc != ULMK_OK) {
 		return rc;
 	}
@@ -230,11 +241,11 @@ ulmk_tid_t can_init(uint8_t n, uint32_t bitrate, int loopback)
 	attr.stack_size = CAN_STACK;
 	attr.privilege = ULMK_PRIV_DRIVER;
 	attr.caps = ULMK_CAP_MAP_PERIPH | ULMK_CAP_IRQ;
-	attr.resource_mask = ULMK_BOARD_RESOURCE(CAN) | ULMK_BOARD_RESOURCE(STM0);
+	attr.resource_mask = ULMK_BOARD_RESOURCE(CAN);
 	tid = ulmk_thread_create(&attr);
 	if (tid != ULMK_TID_INVALID && tid != (ulmk_tid_t)ULMK_EPERM) {
 		/* The first rendezvous is private to root until hardware is ready. */
-		if (ulmk_ep_call(ep, &ready) == ULMK_OK &&
+		if (ulmk_ep_call_timeout(ep, &ready, CAN_START_TIMEOUT_MS) == ULMK_OK &&
 		    can_status(&ready, NULL) == ULMK_OK) {
 			g_can_eps[n] = ep;
 			return tid;
@@ -245,3 +256,27 @@ ulmk_tid_t can_init(uint8_t n, uint32_t bitrate, int loopback)
 	(void)ulmk_ep_destroy(ep);
 	return ULMK_TID_INVALID;
 }
+
+#ifdef ULMK_USERSPACE_DRIVERS
+int ulmk_start_can(const struct ulmk_device_desc *desc,
+		   const ulmk_boot_info_t *info, struct ulmk_device_binding *out)
+{
+	uint32_t bitrate;
+	ulmk_tid_t tid;
+
+	if (!desc || !info || !out || desc->instance >= CAN_MAX) {
+		return ULMK_EINVAL;
+	}
+	bitrate = desc->config & ~ULMK_CAN_LOOPBACK;
+	if (bitrate != 125000u && bitrate != 250000u && bitrate != 500000u) {
+		return ULMK_ENOTSUP;
+	}
+	tid = can_init(desc->instance, bitrate, !!(desc->config & ULMK_CAN_LOOPBACK));
+	if (tid == ULMK_TID_INVALID) {
+		return ULMK_ESRCH;
+	}
+	out->server = tid;
+	out->ep = g_can_eps[desc->instance];
+	return ULMK_OK;
+}
+#endif

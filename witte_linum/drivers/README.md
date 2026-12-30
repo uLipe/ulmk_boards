@@ -55,32 +55,27 @@ PH9 interrupt on EXTI9. A generic GPIO subscription is not needed.
 
 ## Start only the requested panel services
 
-From the root, call [board_panel_init](../board_services.h) **instead of**
-`board_services_init`. Pass `BOARD_PANEL_DISPLAY`, `BOARD_PANEL_TOUCH` or
-their bitwise OR. Check for `ULMK_OK` before starting consumers. A partial
-failure is not safe to retry. The [startup code](../board_services.c)
-shares console, timer and pinmux without initializing the board LEDs.
+Select `screen0`, `input0` or both in the image profile. The [DTS](../dts/board.dts)
+describes dependencies; the [BSP](../board_services.c) supplies the startup
+functions. Call `ulmk_device_manager_init(info)` once from root and check
+for `ULMK_OK` before starting consumers. Do not repeat a partial startup.
 
-- Touch: bring up DMA and I2C, probe the FT5446, then start touch. No SDRAM,
-  display or backlight is needed. [board_touch_xy](../components/board_touch_xy/src/root_thread.c)
-  checks `touch_wait` and `touch_read_xy` before printing coordinates.
-  With [touch_poll](touch/include/touch.h), `1` means pressed with valid
-  coordinates, `0` released and a negative value an error.
-- Display: check the boot SDRAM resource, start LTDC, turn the display on
-  with `display_on(1)` and enable the PWM backlight. This does not start touch.
+- Touch: `input0` depends on `i2c0`. [board_touch_xy](../components/board_touch_xy/src/root_thread.c)
+  opens `/dev/input0` and consumes INPUT events. It needs neither the
+  display nor its backlight.
+- Display: `screen0` depends on `pwm0` and requires LTDC and SDRAM. It does
+  not start touch. The consumer opens `/dev/screen0`.
 
 ## Present a frame
 
-Call [display_fb_base()](display/include/display.h) once in the drawing
-thread with `ULMK_CAP_MAP_SHARED`. Stop on `NULL`. `display_fb(0u)` and
-`display_fb(1u)` return addresses, not permission to access memory.
+Use `<ulmk/screen.h>` in the drawing thread. Check `ulmk_screen_map`
+before drawing. The thread needs `ULMK_CAP_MAP_SHARED` and access to the
+SDRAM resource; opening the path does not grant memory access.
 Two 1024×600 RGB565 frames occupy `0x258000` bytes. The 5 MiB LVGL pool
 starts immediately after them, as defined in [board_config.h](../board_config.h).
 
-Use `display_present(fb)` for a full frame. For partial updates, pass
-`struct display_rect` entries to `display_present_rects(fb, rects, count)`.
-The [client](display/src/client.c) sends geometry inline, not a pointer to
-the list. The [LTDC server](display/src/server.c) handles cache maintenance
+The SCREEN client presents full frames or dirty rectangles directly to
+the [LTDC server](display/src/server.c). The server handles cache maintenance
 and synchronizes the switch to vertical blanking. Check the return value
 before reusing a buffer. A lit backlight does not prove a successful reload.
 

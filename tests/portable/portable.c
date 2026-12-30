@@ -5,10 +5,12 @@
 #include <string.h>
 #include <ucontext.h>
 #include <i2c.h>
+#include <i2c/_protocol.h>
 #include <pinmux.h>
 #include <pwm.h>
-#include "i2c_internal.h"
-#include "../../common/pwm/_protocol.h"
+#include <pwm/_protocol.h>
+#include <ulmk/i2c.h>
+#include <ulmk/pwm.h>
 
 /* Run the actual server loops on their own stacks. Only syscalls are switched. */
 static ucontext_t caller;
@@ -25,6 +27,7 @@ static unsigned int waits;
 static unsigned int acks;
 static unsigned int fault_at;
 static bool timeout;
+static bool combined;
 
 #ifdef TEST_TC275
 #include <Gtm/Std/IfxGtm_Tom.h>
@@ -34,6 +37,7 @@ static bool timeout;
 #define NO_ACK	(1u << IFX_I2C_PIRQSS_NACK_OFF)
 #define ARB	(1u << IFX_I2C_PIRQSS_AL_OFF)
 #define COUNT(n) (n)
+#define I2C_XFER_MAX	8u
 #define I2C_IRQ	ULMK_BOARD_IRQ_I2C0_P
 static Ifx_GTM gtm;
 static Ifx_I2C i2c;
@@ -65,6 +69,7 @@ static void check_pwm(uint8_t n, uint32_t ticks, unsigned int permille)
 #define NO_ACK	I2C_ISR_NACKF
 #define ARB	I2C_ISR_ARLO
 #define COUNT(n) ULMK_OK
+#define I2C_XFER_MAX	16u
 #define I2C_IRQ	ULMK_BOARD_IRQ_I2C3_EV
 static TIM_TypeDef timers[2];
 static I2C_TypeDef i2c;
@@ -127,7 +132,8 @@ int dma_arm(uint8_t slot, uintptr_t reg, const void *data, size_t len)
 {
 	bool read = slot == ULMK_BOARD_DMA_SLOT_I2C_RX;
 
-	assert(!armed && !i2c.CR2 && !i2c.ISR);
+	assert(!armed && !i2c.CR2);
+	assert(i2c.ISR == (combined && read ? I2C_ISR_TC | I2C_ISR_BUSY : 0u));
 	assert(reg == ULMK_DT_I2C3_BASE + (read ? 0x24u : 0x28u));
 	assert((data == NULL) == read && len && len <= DMA_XFER_MAX);
 	armed = len;
@@ -139,7 +145,7 @@ int dma_wait(uint8_t slot, void *out, size_t len, uint32_t timeout_ms)
 	bool read = slot == ULMK_BOARD_DMA_SLOT_I2C_RX;
 
 	assert(timeout_ms == 10u && armed && len == (read ? armed : 0u));
-	assert(i2c.CR2 == (0x70u | I2C_CR2_START | I2C_CR2_AUTOEND |
+	assert(i2c.CR2 == (0x70u | I2C_CR2_START | (combined && !read ? 0u : I2C_CR2_AUTOEND) |
 			    (armed << 16) | (read ? I2C_CR2_RD_WRN : 0u)));
 	if (read) {
 		memset(out, 0x5a, len);
@@ -191,11 +197,29 @@ static int complete(void)
 	}
 	status = waits == fault_at ? fault : DONE;
 #ifdef TEST_TC275
+	if (combined) {
+		assert(!i2c.ADDRCFG.B.SOPE);
+		if (i2c.ENDDCTRL.B.SETEND || status != DONE) {
+			i2c.BUSSTAT.B.BS = IfxI2c_BusStatus_idle;
+		} else if (i2c.BUSSTAT.B.BS == IfxI2c_BusStatus_idle) {
+			assert(i2c.TPSCTRL.B.TPS == 2u && i2c.TXD.U == 0x170u);
+			i2c.BUSSTAT.B.BS = IfxI2c_BusStatus_busyMaster;
+		} else {
+			assert(i2c.TXD.U == 0x71u);
+		}
+	}
 	i2c.PIRQSS.U = status;
 	i2c.FFSSTAT.B.FFS = 2u;
 	i2c.RXD.U = 0x5a5a5a5au;
 #else
-	assert(i2c.CR2 & I2C_CR2_AUTOEND);
+	if (combined && !(i2c.CR2 & I2C_CR2_RD_WRN)) {
+		assert(!(i2c.CR2 & I2C_CR2_AUTOEND) && (i2c.CR1 & I2C_CR1_TCIE));
+		if (status == DONE) {
+			status = I2C_ISR_TC | I2C_ISR_BUSY;
+		}
+	} else {
+		assert(i2c.CR2 & I2C_CR2_AUTOEND);
+	}
 	i2c.ISR = status;
 #endif
 	return ULMK_OK;
@@ -205,14 +229,18 @@ static void acknowledge(void)
 {
 	acks++;
 #ifdef TEST_TC275
-	assert(!i2c.ENDDCTRL.B.SETEND);
+	if (i2c.ENDDCTRL.B.SETEND) {
+		assert(combined && !(i2c.PIRQSS.U & ARB));
+		i2c.ENDDCTRL.U = 0u;
+	}
 	i2c.PIRQSS.U &= ~i2c.PIRQSC.U;
 	assert(!i2c.PIRQSS.U);
 	i2c.PIRQSC.U = 0u;
 #else
 	assert(!(i2c.CR2 & I2C_CR2_STOP));
 	i2c.ISR &= ~i2c.ICR;
-	assert(!i2c.ISR);
+	assert(!(i2c.CR1 & I2C_CR1_TCIE));
+	assert(!i2c.ISR || (combined && i2c.ISR == (I2C_ISR_TC | I2C_ISR_BUSY)));
 	i2c.CR2 = 0u;
 	i2c.ICR = 0u;
 #endif
@@ -307,6 +335,27 @@ uint32_t test_syscall(uint32_t nr, uintptr_t a, uintptr_t b, uintptr_t c, uintpt
 	return ULMK_OK;
 }
 
+static void test_pwm_class(uint32_t ticks)
+{
+	ulmk_dev_t dev = {
+		.ep = g_pwm_ep, .class = ULMK_DEV_CLASS_I2C, .flags = ULMK_DEV_F_PURE,
+	};
+	unsigned int before = calls;
+
+	assert(ulmk_pwm_enable(&dev, 0u, true) == ULMK_EINVAL);
+	dev.class = ULMK_DEV_CLASS_PWM;
+	assert(ulmk_pwm_config(&dev, 0u, 0u, 500u) == ULMK_EINVAL);
+	assert(ulmk_pwm_set_duty(&dev, 0u, 1001u) == ULMK_EINVAL);
+	assert(calls == before);
+	assert(ulmk_pwm_config(&dev, 0u, 1000u, 0u) == ULMK_OK);
+	check_enabled(0u, false);
+	assert(ulmk_pwm_enable(&dev, 0u, true) == ULMK_OK);
+	check_pwm(0u, ticks, 0u);
+	assert(ulmk_pwm_set_duty(&dev, 0u, 1000u) == ULMK_OK);
+	check_pwm(0u, ticks, 1000u);
+	check_pwm(1u, ticks / 2u, 1000u);
+}
+
 static void test_pwm(void)
 {
 	ulmk_msg_t msg = { .label = PWM_MSG_CONFIG, .words = { 256u, 1u } };
@@ -361,6 +410,7 @@ static void test_pwm(void)
 	assert(pwm_enable(0u, 1) == ULMK_OK);
 	check_pwm(0u, 2u, 1000u);
 #endif
+	test_pwm_class(ticks);
 }
 
 static void test_init(uint32_t hz)
@@ -388,6 +438,40 @@ static void test_init(uint32_t hz)
 #endif
 }
 
+static void test_i2c_class(void)
+{
+	ulmk_dev_t dev = {
+		.ep = g_i2c_eps[0], .class = ULMK_DEV_CLASS_I2C, .flags = ULMK_DEV_F_PURE,
+	};
+	uint8_t tx[I2C_XFER_MAX] = { 1u };
+	uint8_t rx[I2C_XFER_MAX] = {0};
+	unsigned int before = calls;
+
+	assert(ulmk_i2c_probe(&dev, 0xb8u) == ULMK_EINVAL);
+	assert(calls == before);
+	combined = true;
+	assert(ulmk_i2c_write_read(&dev, 0x38u, tx, 1u, rx, 1u) == ULMK_OK);
+	assert(calls == before + 1u && rx[0] == 0x5au);
+#ifdef TEST_TC275
+	assert(i2c.ADDRCFG.B.SOPE && IfxI2c_busIsFree(&i2c));
+#endif
+	rx[0] = 0x33u;
+	fault_at = waits + 2u;
+	fault = ARB;
+	assert(ulmk_i2c_write_read(&dev, 0x38u, tx, 1u, rx, 1u) == ULMK_EPERM);
+	assert(waits == fault_at && rx[0] == 0x33u);
+	combined = false;
+	assert(ulmk_i2c_probe(&dev, 0x38u) == ULMK_OK);
+	assert(ulmk_i2c_write(&dev, 0x38u, tx, sizeof(tx)) == ULMK_OK);
+	assert(ulmk_i2c_read(&dev, 0x38u, rx, sizeof(rx)) == ULMK_OK);
+	assert(rx[0] == 0x5au && rx[sizeof(rx) - 1u] == 0x5au);
+	timeout = true;
+	rx[0] = 0x33u;
+	assert(ulmk_i2c_read(&dev, 0x38u, rx, 1u) == ULMK_ETIMEOUT);
+	assert(rx[0] == 0x33u);
+	timeout = false;
+}
+
 static void test_i2c(void)
 {
 	uint8_t tx[16] = { 1u, 2u, 3u, 4u };
@@ -397,6 +481,7 @@ static void test_i2c(void)
 	assert(ulmk_ep_call(g_i2c_eps[0], &bad) == ULMK_OK);
 	assert((int32_t)bad.words[0] == ULMK_EINVAL && !waits);
 	assert(i2c_probe(0u, 0x38u) == ULMK_OK && waits == 1u);
+	test_i2c_class();
 	fault_at = waits + 1u;
 	fault = NO_ACK | DONE;
 	assert(i2c_probe(0u, 0x38u) == ULMK_ESRCH);

@@ -2,7 +2,7 @@
 #include <pinmux.h>
 #include "board_config.h"
 #include "I2c/Std/IfxI2c.h"
-#include "../../../../common/i2c/_hardware.h"
+#include <i2c/_hardware.h>
 
 #define PACKET_TIMEOUT_MS	5u
 #define LOST			(1u << IFX_I2C_PIRQSS_AL_OFF)
@@ -141,7 +141,7 @@ static int finish_packet(struct i2c_bus *bus, int rc)
 	Ifx_I2C *i2c = bus->controller;
 	int ack;
 
-	/* SONA/SOPE generate STOP. Never force SETEND after losing arbitration. */
+	/* Never force SETEND after losing arbitration. */
 	if (rc != ULMK_OK) {
 		IfxI2c_stop(i2c);
 		i2c->FIFOCFG.U = 0u;
@@ -184,4 +184,54 @@ int i2c_hw_phase(struct i2c_bus *bus, uint8_t addr7, uint8_t *data,
 	}
 	write_payload(i2c, addr, data, len);
 	return finish_packet(bus, wait_packet(bus));
+}
+
+static void set_auto_stop(Ifx_I2C *i2c, bool enable)
+{
+	/* ADDRCFG is only writable in configuration mode. */
+	IfxI2c_stop(i2c);
+	i2c->ADDRCFG.B.SOPE = enable;
+	IfxI2c_run(i2c);
+}
+
+int i2c_hw_write_read(struct i2c_bus *bus, uint8_t addr7, uint8_t *data,
+		      uint8_t wlen, uint8_t rlen)
+{
+	Ifx_I2C *i2c = bus->controller;
+	uint8_t addr = addr7 << 1;
+	int rc;
+
+	if (!IfxI2c_busIsFree(i2c)) {
+		return ULMK_EDEADLK;
+	}
+	/* SOPE=0 leaves the master in restart state after each TX_END. */
+	set_auto_stop(i2c, false);
+	clear_events(i2c);
+	write_payload(i2c, addr, data, wlen);
+	rc = finish_packet(bus, wait_packet(bus));
+	if (rc == ULMK_OK && IfxI2c_getBusStatus(i2c) != IfxI2c_BusStatus_busyMaster) {
+		rc = ULMK_EPERM;
+	}
+	if (rc == ULMK_OK) {
+		IfxI2c_setReceivePacketSize(i2c, rlen);
+		IfxI2c_setTransmitPacketSize(i2c, 1u);
+		IfxI2c_writeFifo(i2c, addr | 1u);
+		IfxI2c_clearAllDtrInterruptSources(i2c);
+		rc = wait_packet(bus);
+		if (rc == ULMK_OK) {
+			rc = read_payload(i2c, data, rlen);
+		}
+		rc = finish_packet(bus, rc);
+	}
+	if (IfxI2c_getBusStatus(i2c) == IfxI2c_BusStatus_busyMaster) {
+		int stop;
+
+		i2c->ENDDCTRL.B.SETEND = 1u;
+		stop = finish_packet(bus, wait_packet(bus));
+		if (rc == ULMK_OK) {
+			rc = stop;
+		}
+	}
+	set_auto_stop(i2c, true);
+	return rc;
 }

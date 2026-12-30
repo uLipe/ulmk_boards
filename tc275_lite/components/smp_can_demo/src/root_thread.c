@@ -14,17 +14,13 @@
  */
 
 #include <stdint.h>
+#include <ulmk/can.h>
 #include <ulmk/microkernel.h>
 #include <ulmk/linker.h>
-#include <can.h>
-#include "board_config.h"
 #include "board_console.h"
 #include "board_leds.h"
-#include "board_services.h"
 #include "board_timer.h"
 
-#define CAN_NODE		0u
-#define CAN_BITRATE		500000u
 #define CAN_ID			0x321u
 #define PERIOD_US		200000u	/* 5 Hz */
 
@@ -46,12 +42,18 @@ static int handoff(void)
 
 static void thr_tx_cpu0(void *arg)
 {
-	can_frame_t tx;
+	ulmk_dev_t dev;
+	ulmk_can_frame_t tx;
 	uint32_t seq;
 	int rc;
 
 	(void)arg;
 
+	if (ulmk_device_open("/dev/can0", &dev) != ULMK_OK ||
+	    ulmk_can_set_filter(&dev, CAN_ID, ULMK_CAN_ID_MASK) != ULMK_OK) {
+		board_console_puts("smp_can_demo: FAIL TX setup\r\n");
+		ulmk_thread_exit();
+	}
 	seq = 0u;
 	tx.id = CAN_ID;
 	tx.dlc = 8u;
@@ -65,7 +67,7 @@ static void thr_tx_cpu0(void *arg)
 		tx.data[6] = 0xFEu;
 		tx.data[7] = (uint8_t)ulmk_cpu_id();
 
-		rc = can_send(CAN_NODE, &tx);
+		rc = ulmk_can_send(&dev, &tx);
 		if (rc != ULMK_OK) {
 			board_console_printf(
 				"smp_can_demo: can_send rc=%d\r\n", rc);
@@ -93,19 +95,24 @@ static void thr_tx_cpu0(void *arg)
 
 static void thr_rx_cpu1(void *arg)
 {
-	can_frame_t rx;
+	ulmk_dev_t dev;
+	ulmk_can_frame_t rx;
 	uint32_t bits;
 	uint32_t seq;
 	int rc;
 
 	(void)arg;
 
+	if (ulmk_device_open("/dev/can0", &dev) != ULMK_OK) {
+		board_console_puts("smp_can_demo: FAIL RX open\r\n");
+		ulmk_thread_exit();
+	}
 	for (;;) {
 		if (ulmk_notif_wait(frame_ready, 1u, &bits) != ULMK_OK) {
 			ulmk_thread_exit();
 		}
 
-		rc = can_recv(CAN_NODE, &rx);
+		rc = ulmk_can_recv(&dev, &rx);
 		if (rc != ULMK_OK) {
 			board_console_printf(
 				"smp_can_demo: can_recv rc=%d\r\n", rc);
@@ -141,19 +148,15 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	ulmk_thread_attr_t attr = { .caps = ULMK_CAP_NONE };
 	ulmk_tid_t tid;
 
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 
 	board_console_puts("\r\n");
 	board_console_puts("ulmk: smp_can_demo (CPU0 TX / CPU1 RX, LBM)\r\n");
 
 	if (ulmk_cpu_id() != 0u) {
 		board_console_puts("smp_can_demo: FAIL root not on CPU0\r\n");
-		ulmk_thread_exit();
-	}
-
-	tid = can_init(CAN_NODE, CAN_BITRATE, 1);
-	if (tid == ULMK_TID_INVALID) {
-		board_console_puts("smp_can_demo: can_init failed\r\n");
 		ulmk_thread_exit();
 	}
 

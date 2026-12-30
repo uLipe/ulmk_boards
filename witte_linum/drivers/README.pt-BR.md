@@ -59,32 +59,26 @@ um evento genérico de GPIO.
 
 ## Inicie só os serviços necessários do painel
 
-Na raiz, chame [board_panel_init](../board_services.h) **no lugar de**
-`board_services_init`. Passe `BOARD_PANEL_DISPLAY`, `BOARD_PANEL_TOUCH` ou
-a combinação com `|`. Confira `ULMK_OK` antes de iniciar os consumidores.
-Não repita uma partida parcial. O [código de partida](../board_services.c)
-compartilha console, timer e pinmux, sem inicializar os LEDs da placa.
+Selecione `screen0`, `input0` ou ambos no perfil da imagem. O [DTS](../dts/board.dts)
+descreve as dependências e o [BSP](../board_services.c) fornece as funções
+de partida. Chame `ulmk_device_manager_init(info)` uma vez na raiz e confira
+`ULMK_OK` antes de iniciar os consumidores. Não repita uma partida parcial.
 
-- Toque: inicie DMA e I2C, verifique o FT5446 e só então inicie o toque.
-  Dispensa SDRAM, tela e luz de fundo. [board_touch_xy](../components/board_touch_xy/src/root_thread.c)
-  confere `touch_wait` e `touch_read_xy` antes de imprimir coordenadas.
-  Em [touch_poll](touch/include/touch.h), `1` indica toque com coordenadas
-  válidas, `0` indica que o dedo saiu e um valor negativo indica erro.
-- Tela: confira o recurso de SDRAM do boot, inicie o LTDC, ligue a tela
-  com `display_on(1)` e habilite o PWM da luz de fundo. Isso não inicia o toque.
+- Toque: `input0` depende de `i2c0`. [board_touch_xy](../components/board_touch_xy/src/root_thread.c)
+  abre `/dev/input0` e consome eventos INPUT. Dispensa tela e luz de fundo.
+- Tela: `screen0` depende de `pwm0` e requer LTDC e SDRAM. Não inicia o toque.
+  O consumidor abre `/dev/screen0`.
 
 ## Apresente um quadro
 
-Chame [display_fb_base()](display/include/display.h) uma vez na thread que
-desenha, com `ULMK_CAP_MAP_SHARED`. Pare se receber `NULL`. `display_fb(0u)`
-e `display_fb(1u)` retornam endereços, não permissões de acesso à memória.
+Use `<ulmk/screen.h>` na thread que desenha. Verifique `ulmk_screen_map`
+antes de desenhar. A thread precisa de `ULMK_CAP_MAP_SHARED` e acesso ao
+recurso SDRAM; abrir o caminho não concede acesso à memória.
 Dois quadros RGB565 de 1024×600 ocupam `0x258000` bytes. O
 pool de 5 MiB do LVGL começa logo depois deles, conforme [board_config.h](../board_config.h).
 
-Use `display_present(fb)` para o quadro inteiro. Para atualizações parciais,
-passe elementos `struct display_rect` a `display_present_rects(fb, rects, count)`.
-O [cliente](display/src/client.c) envia a geometria na mensagem, não um ponteiro
-para a lista. O [servidor LTDC](display/src/server.c) cuida da manutenção de cache
+O cliente SCREEN envia quadros inteiros ou retângulos alterados diretamente
+ao [servidor LTDC](display/src/server.c). O servidor cuida da manutenção de cache
 e sincroniza a troca com o apagamento vertical. Confira o retorno antes de
 reutilizar o buffer. A luz de fundo acesa não comprova que houve recarga.
 

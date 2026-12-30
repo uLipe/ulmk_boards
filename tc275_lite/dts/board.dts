@@ -9,6 +9,57 @@
 	#address-cells = <1>;
 	#size-cells = <1>;
 
+	ulmk-devices {
+		base {
+			compatible = "ulmk,base";
+			ulmk,resources = "ASCLIN0", "STM0";
+		};
+		uart0 {
+			compatible = "ulmk,uart";
+			ulmk,class = "UART";
+			ulmk,path = "/dev/uart0";
+			ulmk,depends-on = "base";
+			ulmk,resources = "ASCLIN0";
+		};
+		gpio0 {
+			compatible = "ulmk,gpio";
+			ulmk,class = "GPIO";
+			ulmk,path = "/dev/gpio0";
+			ulmk,depends-on = "base";
+			ulmk,resources = "SCU_ERU";
+		};
+		adc0 {
+			compatible = "ulmk,adc";
+			ulmk,class = "ADC";
+			ulmk,path = "/dev/adc0";
+			ulmk,depends-on = "base";
+			ulmk,resources = "VADC";
+		};
+		can0 {
+			compatible = "ulmk,can";
+			ulmk,class = "CAN";
+			ulmk,path = "/dev/can0";
+			ulmk,depends-on = "base";
+			ulmk,resources = "CAN";
+			ulmk,config = <0x8007a120>; /* loopback, 500 kbit/s */
+		};
+		pwm0 {
+			compatible = "ulmk,pwm";
+			ulmk,class = "PWM";
+			ulmk,path = "/dev/pwm0";
+			ulmk,depends-on = "base";
+			ulmk,resources = "GTM";
+		};
+		i2c0 {
+			compatible = "ulmk,i2c";
+			ulmk,class = "I2C";
+			ulmk,path = "/dev/i2c0";
+			ulmk,depends-on = "base";
+			ulmk,resources = "I2C0";
+			ulmk,config = <100000>;
+		};
+	};
+
 	/* Preserve the BSP's linker names: execution at A, load image at 8. */
 	flash@a0000000 {
 		ulmk,name = "KERNEL_FLASH";

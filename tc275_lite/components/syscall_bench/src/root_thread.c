@@ -2,6 +2,7 @@
 /* TC275: run the same workload with router CCNT or uninstrumented STM0. */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
+#include <ulmk_device.h>
 #include <ulmk/linker.h>
 #include <board_config.h>
 #include <board_console.h>
@@ -502,7 +503,9 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
 	ulmk_tid_t self;
 
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 	self = ulmk_thread_self();
 	CHECK(ulmk_thread_priority_set(self, 3u) == ULMK_OK);
 	channel = ulmk_ep_create();

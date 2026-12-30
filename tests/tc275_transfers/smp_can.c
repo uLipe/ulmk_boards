@@ -23,22 +23,55 @@ static int wait_rx(ulmk_notif_t notif, uint32_t mask, uint32_t *bits, uint32_t m
 #define ulmk_thread_exit() longjmp(end_tx, 1)
 #include <components/smp_can_demo/src/root_thread.c>
 
-static can_frame_t mailbox;
+static ulmk_can_frame_t mailbox;
+static ulmk_dev_t *opened[2];
+static bool filtered;
 
-int can_send(uint8_t n, const can_frame_t *frame)
+int ulmk_device_open(const char *path, ulmk_dev_t *dev)
 {
-	assert(!n && !cpu && phase == 0u);
+	assert(!strcmp(path, "/dev/can0"));
+	assert((cpu == 0u && phase == 0u) || (cpu == 1u && phase == 3u));
+	assert(!cpu || dev != opened[0]);
+	*dev = (ulmk_dev_t){
+		.ep = 3u, .class = ULMK_DEV_CLASS_CAN, .flags = ULMK_DEV_F_PURE,
+	};
+	opened[cpu] = dev;
+	return ULMK_OK;
+}
+
+int ulmk_can_set_filter(const ulmk_dev_t *dev, uint32_t id, uint32_t mask)
+{
+	assert(!cpu && phase == 0u && dev == opened[0] && !filtered);
+	assert(id == 0x321u && mask == 0x7ffu);
+	filtered = true;
+	return ULMK_OK;
+}
+
+int ulmk_can_send(const ulmk_dev_t *dev, const ulmk_can_frame_t *frame)
+{
+	static const uint8_t expected[8] = { [4] = 0xc0u, 0xcau, 0xfeu };
+
+	assert(!cpu && phase == 0u && dev == opened[0] && filtered);
+	assert(frame->id == 0x321u && frame->dlc == sizeof(expected));
+	assert(!memcmp(frame->data, expected, sizeof(expected)));
 	mailbox = *frame;
 	phase++;
 	return ULMK_OK;
 }
 
-int can_recv(uint8_t n, can_frame_t *frame)
+int ulmk_can_recv(const ulmk_dev_t *dev, ulmk_can_frame_t *frame)
 {
-	assert(!n && cpu == 1u && phase == 3u);
+	assert(cpu == 1u && phase == 3u && dev == opened[1]);
+	assert(dev->ep == opened[0]->ep);
 	*frame = mailbox;
 	phase++;
 	return ULMK_OK;
+}
+
+void board_console_puts(const char *text)
+{
+	(void)text;
+	assert(0 && "unexpected CAN setup failure");
 }
 
 void board_console_printf(const char *fmt, ...)
@@ -120,6 +153,7 @@ int main(void)
 	assert(phase == 7u);
 	phase = 0u;
 	missing_peer = true;
+	filtered = false;
 	if (!setjmp(end_tx)) {
 		thr_tx_cpu0(NULL);
 	}

@@ -4,63 +4,74 @@
  */
 
 #include <stdint.h>
-#include <ulmk/microkernel.h>
-#include <ulmk/linker.h>
-#include <gpio.h>
+#include <ulmk/gpio.h>
+#include <ulmk/input.h>
 #include "board_config.h"
 #include "board_console.h"
-#include "board_leds.h"
+#include "board_timer.h"
 
-void board_services_init(const ulmk_boot_info_t *info);
-void board_timer_sleep_us(uint32_t us);
-
-#define GPIO_N		0u
-#define BTN_PIN		GPIO_PIN(ULMK_BOARD_BUTTON_PORT, ULMK_BOARD_BUTTON_PIN)
+#define ACTIVE_LOW(name) (ULMK_GPIO_PIN(ULMK_BOARD_##name##_PORT, \
+					ULMK_BOARD_##name##_PIN) | ULMK_GPIO_ACTIVE_LOW)
+#define BTN_PIN		ACTIVE_LOW(BUTTON)
 #define POLL_US		20000u
+
+static int set_leds(ulmk_dev_t *dev, int led1_on)
+{
+	int rc = ulmk_gpio_set(dev, ACTIVE_LOW(LED1), led1_on);
+
+	return rc == ULMK_OK ? ulmk_gpio_set(dev, ACTIVE_LOW(LED2), !led1_on) : rc;
+}
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
-	int level;
-	int prev;
-	int led1_on;
+	ulmk_input_button_t button = { .code = ULMK_INPUT_KEY_ENTER };
+	ulmk_input_event_t report[2];
+	ulmk_dev_t dev;
+	int pressed;
+	int led1_on = 1;
 	int rc;
 
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 
 	board_console_puts("\r\n");
 	board_console_puts("ulmk: gpio_led_notify - poll Button1, toggle LEDs\r\n");
 
-	led1_on = 1;
-	(void)board_leds_set(BOARD_LED_1, 1);
-	(void)board_leds_set(BOARD_LED_2, 0);
-
-	rc = gpio_config(GPIO_N, BTN_PIN, GPIO_DIR_IN, GPIO_PULL_UP);
-	if (rc != ULMK_OK) {
-		board_console_puts("gpio_config(button) failed\r\n");
+	if (ulmk_device_open("/dev/gpio0", &dev) != ULMK_OK ||
+	    set_leds(&dev, led1_on) != ULMK_OK ||
+	    ulmk_gpio_config(&dev, BTN_PIN, ULMK_GPIO_DIR_IN, ULMK_GPIO_PULL_UP) != ULMK_OK ||
+	    ulmk_gpio_get(&dev, BTN_PIN, &pressed) != ULMK_OK) {
+		board_console_puts("gpio_led_notify: setup failed\r\n");
 		ulmk_thread_exit();
 	}
 
-	prev = 1;
-	(void)gpio_get(GPIO_N, BTN_PIN, &prev);
-
+	button.pressed = pressed;
 	board_console_puts("gpio_led_notify: ready (press Button1)\r\n");
 
+	/* Button1 on P00.7 has no ERU input. */
 	for (;;) {
-		board_timer_sleep_us(POLL_US);
-		rc = gpio_get(GPIO_N, BTN_PIN, &level);
-		if (rc != ULMK_OK)
-			continue;
-		if (prev != 0 && level == 0) {
-			led1_on = !led1_on;
-			(void)board_leds_set(BOARD_LED_1, led1_on);
-			(void)board_leds_set(BOARD_LED_2, !led1_on);
-			if (led1_on)
-				board_console_puts(
-					"gpio_led_notify: LED1 on LED2 off\r\n");
-			else
-				board_console_puts(
-					"gpio_led_notify: LED1 off LED2 on\r\n");
+		if (board_timer_sleep_us_checked(POLL_US) != ULMK_OK) {
+			ulmk_thread_exit();
 		}
-		prev = level;
+		rc = ulmk_gpio_get(&dev, BTN_PIN, &pressed);
+		if (rc != ULMK_OK) {
+			button.changing = 0u;
+			continue;
+		}
+		rc = ulmk_input_button_sample(&button, pressed, report);
+		if (rc < 0) {
+			board_console_puts("gpio_led_notify: invalid sample\r\n");
+			ulmk_thread_exit();
+		}
+		if (rc == 2 && report[0].value) {
+			led1_on = !led1_on;
+			if (set_leds(&dev, led1_on) != ULMK_OK) {
+				board_console_puts("gpio_led_notify: LED write failed\r\n");
+				ulmk_thread_exit();
+			}
+			board_console_puts(led1_on ? "gpio_led_notify: LED1 on LED2 off\r\n" :
+					   "gpio_led_notify: LED1 off LED2 on\r\n");
+		}
 	}
 }

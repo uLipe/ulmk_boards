@@ -1,6 +1,12 @@
 /* SPDX-License-Identifier: MIT */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
+#ifdef ULMK_USERSPACE_DRIVERS
+#include <ulmk/driver.h>
+#include "../../../../common/_caps.h"
+#define UART_MSG_DRAIN	5u
+#define UART_MSG_CAPS	6u
+#endif
 #include "_hardware.h"
 #include "uart_internal.h"
 #include "../../common/_scalar.h"
@@ -11,15 +17,44 @@
 ulmk_ep_t g_uart_eps[UART_MAX];
 static struct uart_args g_args[UART_MAX] __attribute__((section(".user_bss")));
 
+static ulmk_msg_t dispatch(struct uart_args *a, const ulmk_msg_t *msg)
+{
+	uint32_t value = scalar_argument(msg);
+	uint8_t byte = 0u;
+	int rc;
+
+	switch (msg->label) {
+	case UART_MSG_TX_BYTE:
+		rc = value > UINT8_MAX ? ULMK_EINVAL : uart_hw_tx(a, value);
+		break;
+	case UART_MSG_RX_BYTE:
+	case UART_MSG_RX_BYTE_NB:
+		rc = uart_hw_rx(a, &byte, msg->label == UART_MSG_RX_BYTE);
+		break;
+	case UART_MSG_SET_BAUD:
+		rc = uart_hw_baud(a, value);
+		break;
+#ifdef ULMK_USERSPACE_DRIVERS
+	case UART_MSG_DRAIN:
+		rc = uart_hw_drain(a);
+		break;
+	case UART_MSG_CAPS:
+		return uart_caps_reply(uart_min_baud(a->pclk_hz),
+				       a->pclk_hz / 16u, true);
+#endif
+	default:
+		rc = ULMK_EINVAL;
+		break;
+	}
+	return scalar_reply(rc, byte);
+}
+
 static void uart_server(void *arg)
 {
 	struct uart_args *a = (struct uart_args *)arg;
 	ulmk_msg_t msg;
 	ulmk_msg_t reply;
 	ulmk_tid_t sender;
-	uint32_t value;
-	uint8_t b;
-	int rc;
 
 	if (!report_startup(a->ep, uart_hw_start(a))) {
 		ulmk_thread_exit();
@@ -28,24 +63,7 @@ static void uart_server(void *arg)
 		if (ulmk_ep_recv(a->ep, &msg, &sender) != ULMK_OK) {
 			continue;
 		}
-		value = scalar_argument(&msg);
-		b = 0u;
-		switch (msg.label) {
-		case UART_MSG_TX_BYTE:
-			rc = value > UINT8_MAX ? ULMK_EINVAL : uart_hw_tx(a, value);
-			break;
-		case UART_MSG_RX_BYTE:
-		case UART_MSG_RX_BYTE_NB:
-			rc = uart_hw_rx(a, &b, msg.label == UART_MSG_RX_BYTE);
-			break;
-		case UART_MSG_SET_BAUD:
-			rc = uart_hw_baud(a, value);
-			break;
-		default:
-			rc = ULMK_EINVAL;
-			break;
-		}
-		reply = scalar_reply(rc, b);
+		reply = dispatch(a, &msg);
 		if (ulmk_ep_reply(sender, &reply) != ULMK_OK) {
 			continue;
 		}
@@ -60,7 +78,7 @@ ulmk_tid_t uart_init(uint8_t n, const uart_pins_t *pins,
 	ulmk_tid_t tid;
 	uart_pins_t def;
 
-	if (n >= UART_MAX || !baud || baud > pclk_hz / 16u ||
+	if (n >= UART_MAX || !baud || baud < uart_min_baud(pclk_hz) || baud > pclk_hz / 16u ||
 	    g_uart_eps[n] != ULMK_EP_INVALID) {
 		return ULMK_TID_INVALID;
 	}
@@ -103,3 +121,25 @@ ulmk_tid_t uart_init(uint8_t n, const uart_pins_t *pins,
 	g_uart_eps[n] = ep;
 	return tid;
 }
+
+#ifdef ULMK_USERSPACE_DRIVERS
+int ulmk_start_uart(const struct ulmk_device_desc *desc, const ulmk_boot_info_t *info,
+		    struct ulmk_device_binding *out)
+{
+	uint32_t baud = desc->config ? desc->config : ULMK_BOARD_CONSOLE_BAUD;
+	ulmk_tid_t tid;
+
+	(void)info;
+	if (desc->instance >= UART_MAX || baud < uart_min_baud(ULMK_BOARD_FUART_HZ) ||
+	    baud > ULMK_BOARD_FUART_HZ / 16u) {
+		return ULMK_EINVAL;
+	}
+	tid = uart_init(desc->instance, NULL, baud, ULMK_BOARD_FUART_HZ);
+	if (tid == ULMK_TID_INVALID) {
+		return ULMK_ESRCH;
+	}
+	out->ep = g_uart_eps[desc->instance];
+	out->server = tid;
+	return ULMK_OK;
+}
+#endif

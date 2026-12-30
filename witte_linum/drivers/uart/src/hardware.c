@@ -44,15 +44,14 @@ static void hw_init(USART_TypeDef *us, uint32_t baud, uint32_t pclk)
 	LL_USART_Enable(us);
 }
 
-static int wait_fifo(struct uart_args *a, bool tx)
+static int wait_event(struct uart_args *a, uint32_t event)
 {
 	USART_TypeDef *us = a->regs;
-	uint32_t event = tx ? USART_CR1_TXEIE_TXFNFIE : USART_CR1_RXNEIE_RXFNEIE;
 	uint32_t bits;
 	int rc;
 	int ack;
 
-	/* Both directions share the IRQ. Only arm the requested FIFO event. */
+	/* Both directions share the IRQ. Only arm the requested event. */
 	SET_BIT(us->CR1, event);
 	rc = ulmk_notif_wait(a->irq_notif, 1u, &bits);
 	CLEAR_BIT(us->CR1, event);
@@ -66,7 +65,7 @@ int uart_hw_tx(struct uart_args *a, uint8_t byte)
 	int ret;
 
 	if (!LL_USART_IsActiveFlag_TXE(us)) {
-		ret = wait_fifo(a, true);
+		ret = wait_event(a, USART_CR1_TXEIE_TXFNFIE);
 		if (ret != ULMK_OK) {
 			return ret;
 		}
@@ -91,7 +90,7 @@ int uart_hw_rx(struct uart_args *a, uint8_t *out, int blocking)
 		return ULMK_ETIMEOUT;
 	}
 
-	ret = wait_fifo(a, false);
+	ret = wait_event(a, USART_CR1_RXNEIE_RXFNEIE);
 	if (ret != ULMK_OK) {
 		return ret;
 	}
@@ -120,7 +119,7 @@ int uart_hw_start(struct uart_args *a)
 
 int uart_hw_baud(struct uart_args *a, uint32_t baud)
 {
-	if (!baud || baud > a->pclk_hz / 16u) {
+	if (!baud || baud < uart_min_baud(a->pclk_hz) || baud > a->pclk_hz / 16u) {
 		return ULMK_EINVAL;
 	}
 	LL_USART_Disable((USART_TypeDef *)a->regs);
@@ -130,3 +129,20 @@ int uart_hw_baud(struct uart_args *a, uint32_t baud)
 	a->baud = baud;
 	return ULMK_OK;
 }
+
+#ifdef ULMK_USERSPACE_DRIVERS
+int uart_hw_drain(struct uart_args *a)
+{
+	USART_TypeDef *us = a->regs;
+	int rc;
+
+	if (LL_USART_IsActiveFlag_TC(us)) {
+		return ULMK_OK;
+	}
+	rc = wait_event(a, USART_CR1_TCIE);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	return LL_USART_IsActiveFlag_TC(us) ? ULMK_OK : ULMK_ETIMEOUT;
+}
+#endif

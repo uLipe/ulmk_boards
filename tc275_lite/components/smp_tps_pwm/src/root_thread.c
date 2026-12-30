@@ -2,7 +2,7 @@
 /*
  * smp_tps_pwm — 3-core SMP demo (TC275 Lite).
  *
- *   CPU2  TPS server: IPC service that samples the pot via adc_read
+ *   CPU2  TPS server: IPC service that samples the pot via ulmk_adc_read
  *   CPU0  client: duty LED1 PWM rises with TPS (throttle body bank A)
  *   CPU1  client: duty LED2 PWM falls with TPS (complementary bank B)
  *
@@ -14,16 +14,13 @@
 #include <stdint.h>
 #include <ulmk/microkernel.h>
 #include <ulmk/linker.h>
-#include <adc.h>
-#include <pwm.h>
+#include <ulmk/adc.h>
+#include <ulmk/pwm.h>
 #include "board_config.h"
 #include "board_console.h"
-#include "board_services.h"
 #include "board_timer.h"
 
-#define ADC_MOD		0u
 #define ADC_CH		0u
-#define PWM_MOD		0u
 #define PWM_CH_LED1	0u
 #define PWM_CH_LED2	1u
 #define PWM_FREQ_HZ	1000u
@@ -33,14 +30,14 @@
 
 static ULMK_PRIVATE ulmk_ep_t g_tps_ep;
 
-static int sample_tps(uint32_t label, ulmk_msg_t *reply)
+static int sample_tps(ulmk_dev_t *adc, uint32_t label, ulmk_msg_t *reply)
 {
 	uint16_t raw;
 	int rc;
 
 	*reply = (ulmk_msg_t){ .label = MSG_READ_TPS };
 	reply->words[2] = ulmk_cpu_id();
-	rc = label == MSG_READ_TPS ? adc_read(ADC_CH, &raw) : ULMK_EINVAL;
+	rc = label == MSG_READ_TPS ? ulmk_adc_read(adc, ADC_CH, &raw) : ULMK_EINVAL;
 	if (rc == ULMK_OK && raw > ADC_FS) {
 		rc = ULMK_EINVAL;
 	}
@@ -55,11 +52,14 @@ static int sample_tps(uint32_t label, ulmk_msg_t *reply)
 static void thr_tps_server(void *arg)
 {
 	ulmk_ep_t ep = (ulmk_ep_t)(uintptr_t)arg;
+	ulmk_dev_t adc;
 	ulmk_msg_t msg;
 	ulmk_msg_t reply;
 	ulmk_tid_t sender;
+	int open_rc;
 	int rc;
 
+	open_rc = ulmk_device_open("/dev/adc0", &adc);
 	board_console_printf("smp_tps_pwm: TPS server on CPU%u\r\n",
 			     ulmk_cpu_id());
 
@@ -68,7 +68,15 @@ static void thr_tps_server(void *arg)
 		if (rc != ULMK_OK) {
 			continue;
 		}
-		rc = sample_tps(msg.label, &reply);
+		/* Answer even on lookup failure: the two clients may already be waiting. */
+		if (open_rc == ULMK_OK) {
+			rc = sample_tps(&adc, msg.label, &reply);
+		} else {
+			rc = open_rc;
+			reply = (ulmk_msg_t){ .label = MSG_READ_TPS, .words = {
+				[3] = (uint32_t)rc,
+			} };
+		}
 		if (ulmk_ep_reply(sender, &reply) != ULMK_OK) {
 			board_console_puts("smp_tps_pwm: TPS reply failed\r\n");
 			continue;
@@ -86,7 +94,8 @@ static void thr_tps_server(void *arg)
 /* Hold the last configured duty on failure, including the initial 0/1000
  * pair before the first valid sample. Zero itself is a valid reading.
  */
-static int apply_tps(uint8_t led_ch, const ulmk_msg_t *msg, uint32_t *duty)
+static int apply_tps(ulmk_dev_t *pwm, uint8_t led_ch, const ulmk_msg_t *msg,
+		     uint32_t *duty)
 {
 	int rc = (int32_t)msg->words[3];
 
@@ -97,16 +106,22 @@ static int apply_tps(uint8_t led_ch, const ulmk_msg_t *msg, uint32_t *duty)
 		return ULMK_EINVAL;
 	}
 	*duty = led_ch == PWM_CH_LED1 ? msg->words[1] : 1000u - msg->words[1];
-	return pwm_set_duty(led_ch, *duty);
+	return ulmk_pwm_set_duty(pwm, led_ch, *duty);
 }
 
 static void thr_client(void *arg)
 {
 	uint32_t led_ch = (uint32_t)(uintptr_t)arg;
+	ulmk_dev_t pwm;
 	uint32_t duty;
 	int rc;
 	uint32_t cpu = ulmk_cpu_id();
 
+	rc = ulmk_device_open("/dev/pwm0", &pwm);
+	if (rc != ULMK_OK) {
+		board_console_printf("smp_tps_pwm: CPU%u open pwm rc=%d\r\n", cpu, rc);
+		ulmk_thread_exit();
+	}
 	board_console_printf(
 		"smp_tps_pwm: client on CPU%u -> LED%u %c\r\n",
 		cpu, led_ch + 1u,
@@ -117,7 +132,7 @@ static void thr_client(void *arg)
 
 		rc = ulmk_ep_call(g_tps_ep, &msg);
 		if (rc == ULMK_OK) {
-			rc = apply_tps((uint8_t)led_ch, &msg, &duty);
+			rc = apply_tps(&pwm, (uint8_t)led_ch, &msg, &duty);
 		}
 		if (rc != ULMK_OK) {
 			board_console_printf(
@@ -138,10 +153,13 @@ static void thr_client(void *arg)
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
 	ulmk_thread_attr_t attr = { .caps = ULMK_CAP_NONE };
+	ulmk_dev_t pwm;
 	ulmk_tid_t tid;
 	ulmk_ep_t ep;
 
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 
 	board_console_puts("\r\n");
 	board_console_puts(
@@ -156,28 +174,17 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 		ulmk_thread_exit();
 	}
 
-	tid = adc_init(ADC_MOD);
-	if (tid == ULMK_TID_INVALID) {
-		board_console_puts("smp_tps_pwm: adc_init failed\r\n");
+	if (ulmk_device_open("/dev/pwm0", &pwm) != ULMK_OK) {
+		board_console_puts("smp_tps_pwm: open /dev/pwm0 failed\r\n");
 		ulmk_thread_exit();
 	}
-	if (adc_config(ADC_CH) != ULMK_OK) {
-		board_console_puts("smp_tps_pwm: adc_config failed\r\n");
-		ulmk_thread_exit();
-	}
-
-	tid = pwm_init(PWM_MOD);
-	if (tid == ULMK_TID_INVALID) {
-		board_console_puts("smp_tps_pwm: pwm_init failed\r\n");
-		ulmk_thread_exit();
-	}
-	if (pwm_config(PWM_CH_LED1, PWM_FREQ_HZ, 0u) != ULMK_OK ||
-	    pwm_config(PWM_CH_LED2, PWM_FREQ_HZ, 1000u) != ULMK_OK) {
+	if (ulmk_pwm_config(&pwm, PWM_CH_LED1, PWM_FREQ_HZ, 0u) != ULMK_OK ||
+	    ulmk_pwm_config(&pwm, PWM_CH_LED2, PWM_FREQ_HZ, 1000u) != ULMK_OK) {
 		board_console_puts("smp_tps_pwm: pwm_config failed\r\n");
 		ulmk_thread_exit();
 	}
-	if (pwm_enable(PWM_CH_LED1, 1) != ULMK_OK ||
-	    pwm_enable(PWM_CH_LED2, 1) != ULMK_OK) {
+	if (ulmk_pwm_enable(&pwm, PWM_CH_LED1, true) != ULMK_OK ||
+	    ulmk_pwm_enable(&pwm, PWM_CH_LED2, true) != ULMK_OK) {
 		board_console_puts("smp_tps_pwm: pwm_enable failed\r\n");
 		ulmk_thread_exit();
 	}

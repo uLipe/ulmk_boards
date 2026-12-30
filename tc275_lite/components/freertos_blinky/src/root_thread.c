@@ -6,13 +6,13 @@
  */
 
 #include <ulmk/microkernel.h>
+#include <ulmk_device.h>
 #include <ulmk/linker.h>
 #include <FreeRTOS.h>
 #include <task.h>
 
 #include "board_console.h"
 
-void board_services_init(const ulmk_boot_info_t *info);
 int board_leds_set(uint32_t led, int on);
 
 #define BOARD_LED_1	0u
@@ -50,7 +50,9 @@ static void led2_task(void *arg)
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 	freertos_ulmk_init();
 
 	board_console_puts("freertos_blinky: LEDs alternate @ 100 ms\n");

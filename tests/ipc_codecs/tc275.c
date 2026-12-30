@@ -2,8 +2,9 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <i2c.h>
+#include <i2c/_protocol.h>
 #include "can_internal.h"
-#include "i2c_internal.h"
 
 ulmk_ep_t g_can_eps[CAN_MAX] = { 1u };
 ulmk_ep_t g_i2c_eps[I2C_MAX] = { 2u };

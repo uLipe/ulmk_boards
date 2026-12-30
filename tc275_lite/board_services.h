@@ -9,7 +9,7 @@
  * on failure: do not retry or launch dependent clients. The legacy void
  * entry exits the root on failure; board_services_start returns the error.
  * HIL failure codes: 70 pinmux, 71 STM0, 72 ASCLIN0, 73 GPIO, 74 LEDs (hex).
- * Apps that need I2C/ADC/CAN/PWM call those drivers' *_init() directly.
+ * In a device profile, the manager starts these services through "base".
  */
 int board_services_start(const ulmk_boot_info_t *info);
 void board_services_init(const ulmk_boot_info_t *info);

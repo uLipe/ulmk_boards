@@ -6,66 +6,18 @@
 
 ## Start the services your application needs
 
-In `ulmk_root_thread`, call [board_services_start](../board_services.c)
-once. It checks the ASCLIN0 resource and starts pinmux, console, time,
-GPIO and LEDs. The `board_services_init(info)` wrapper exits the root on
-failure. Choose **one** entry point. Start optional servers in the root,
-never from another server. Do not retry a partially completed startup.
+The [ADC manifest](../components/board_adc_pot/CMakeLists.txt) requires
+`ulmk_userspace_drivers` and selects `adc0`. In the [DTS](../dts/board.dts),
+`adc0` needs the VADC resource and depends on `base`, which starts the
+[board services](../board_services.c). The [root](../components/board_adc_pot/src/root_thread.c)
+checks `ulmk_device_manager_init(info)` before opening `/dev/adc0`.
+Do not start the same services manually or retry a partial startup.
 
-This single-shot root starts I2C0 and prints one potentiometer sample.
-Use it in place of a component's root, never alongside a second root.
-
-```c
-#include <stdint.h>
-#include <ulmk/microkernel.h>
-#include <adc.h>
-#include <i2c.h>
-#include "board_config.h"
-#include "board_console.h"
-#include "board_services.h"
-
-void ulmk_root_thread(const ulmk_boot_info_t *info)
-{
-	uint16_t raw;
-	int rc;
-
-	if (board_services_start(info) != ULMK_OK) {
-		ulmk_thread_exit();
-	}
-	if (i2c_init(0u, ULMK_BOARD_I2C0_BITRATE_HZ) == ULMK_TID_INVALID) {
-		board_console_puts("i2c_init failed\r\n");
-		ulmk_thread_exit();
-	}
-	if (adc_init(0u) == ULMK_TID_INVALID) {
-		board_console_puts("adc_init failed\r\n");
-		ulmk_thread_exit();
-	}
-	rc = adc_config(0u);
-	if (rc == ULMK_OK) {
-		rc = adc_read(0u, &raw);
-	}
-	if (rc == ULMK_OK) {
-		board_console_printf("pot raw=%u\r\n", (uint32_t)raw);
-	} else {
-		board_console_printf("ADC channel 0 failed rc=%d\r\n", rc);
-	}
-	ulmk_thread_exit();
-}
-```
-
-- [I2C](i2c/include/i2c.h): `i2c_init(uint8_t n, uint32_t bitrate_hz)`
-  accepts 100000 Hz or zero for the default. The [initializer](i2c/src/server.c)
-  rejects other rates; [early setup](../board_init.c) programs the divider
-  under EndInit. Use the [scanner](../components/board_i2c_scanner/src/root_thread.c)
-  to exercise `i2c_probe()`. A valid thread ID does not prove a slave replied.
-- [ADC](adc/include/adc.h): `adc_init(uint8_t n)` selects module 0.
-  The zero in `adc_config(0u)` and `adc_read(0u, &raw)` selects logical
-  channel 0. The [client](adc/src/client.c) translates it to group 0,
-  channel 0. Check the status before reading the output.
-- [CAN](can/include/can.h): `can_init(0u, 500000u, 1)` selects loopback.
-  [PWM](pwm/include/pwm.h): `pwm_init(0u)` starts one GTM server for
-  channels 0 and 1. Check the returned server TID, then check each
-  operation separately. See the [native demos](../components/README.md).
+The [scanner](../components/board_i2c_scanner/src/root_thread.c) selects
+`i2c0` and opens `/dev/i2c0`. Opening the path does not prove that a slave
+replied. The [early setup](../board_init.c) programs the divider under
+EndInit. Portable clients live in `../ulmk_userspace_drivers`; native
+consumers such as the [AMP port](../amp/README.md) have their own startup.
 
 ## Follow a CAN receive request
 
@@ -74,11 +26,13 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 [Draw.io source](../../docs/assets/diagrams/driver.en.drawio)
 
 1. The [application](../components/board_can_loopback/src/root_thread.c)
-   calls `can_recv()`. The [client](can/src/client.c) sends `CAN_MSG_RECV`
-   to the instance endpoint. It never accesses registers.
+   opens `/dev/can0` without IPC. The typed client in `<ulmk/can.h>` sends
+   receive requests directly to the instance endpoint, without register access.
 2. The [server](can/src/server.c) maps MultiCAN. TX and RX share an IRQ.
+   During the single 20 ms kernel wait for TX, it masks the RX interrupt
+   without disabling the receive object. No timer mapping is needed.
    Successful TX requires `TXPND` with `TXRQ` clear, not a received frame.
-   `can_recv()` checks `NEWDAT` and blocks on a notification if needed.
+   The server checks `NEWDAT` and blocks on a notification if needed.
 3. The server reads the frame and replies over IPC. The client unpacks
    the result. The application prints it through [board_console](../board_console.c),
    another IPC client of [ASCLIN](asclin/src/server.c), which uses TX/RX

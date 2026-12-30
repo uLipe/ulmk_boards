@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
+#ifdef ULMK_USERSPACE_DRIVERS
+#include <ulmk/can.h>
+#include <ulmk/driver.h>
+#endif
 #include "can_internal.h"
 #include "_hardware.h"
 #include "../../common/_startup.h"
@@ -18,6 +22,10 @@ static struct can_instance instances[CAN_MAX] __attribute__((section(".user_bss"
 static int dispatch(const struct can_bus *bus, const ulmk_msg_t *msg, ulmk_msg_t *reply)
 {
 	can_frame_t frame;
+#ifdef ULMK_USERSPACE_DRIVERS
+	uint32_t id;
+	uint32_t mask;
+#endif
 	int rc;
 
 	switch (msg->label) {
@@ -31,7 +39,15 @@ static int dispatch(const struct can_bus *bus, const ulmk_msg_t *msg, ulmk_msg_t
 		}
 		return rc;
 	default:
+#ifdef ULMK_USERSPACE_DRIVERS
+		rc = ulmk_can_decode_filter(msg, &id, &mask);
+		if (rc == ULMK_OK) {
+			can_hw_set_filter(bus, id, mask);
+		}
+		return rc;
+#else
 		return ULMK_EINVAL;
+#endif
 	}
 }
 
@@ -85,7 +101,7 @@ ulmk_tid_t can_init(uint8_t n, uint32_t bitrate, uint32_t flags)
 	attr.arg = inst;
 	attr.resource_mask = ULMK_BOARD_RESOURCE(CAN_RAM) |
 		(n ? ULMK_BOARD_RESOURCE(FDCAN2) : ULMK_BOARD_RESOURCE(FDCAN1));
-	tid = start_irq_driver(&attr, inst->ep, inst->bus.irq, nvic, &inst->bus.rx);
+	tid = start_irq_driver(&attr, inst->ep, inst->bus.irq, nvic, &inst->bus.irq_notif);
 	if (tid == ULMK_TID_INVALID) {
 		ulmk_ep_destroy(inst->ep);
 		return tid;
@@ -93,3 +109,27 @@ ulmk_tid_t can_init(uint8_t n, uint32_t bitrate, uint32_t flags)
 	g_can_eps[n] = inst->ep;
 	return tid;
 }
+
+#ifdef ULMK_USERSPACE_DRIVERS
+int ulmk_start_can(const struct ulmk_device_desc *desc,
+		   const ulmk_boot_info_t *info, struct ulmk_device_binding *out)
+{
+	uint32_t flags;
+	ulmk_tid_t tid;
+
+	if (!desc || !info || !out || desc->instance >= CAN_MAX) {
+		return ULMK_EINVAL;
+	}
+	if ((desc->config & ~ULMK_CAN_LOOPBACK) != 500000u) {
+		return ULMK_ENOTSUP;
+	}
+	flags = (desc->config & ULMK_CAN_LOOPBACK) ? CAN_FLAG_LOOPBACK : 0u;
+	tid = can_init(desc->instance, 500000u, flags);
+	if (tid == ULMK_TID_INVALID) {
+		return ULMK_ESRCH;
+	}
+	out->server = tid;
+	out->ep = g_can_eps[desc->instance];
+	return ULMK_OK;
+}
+#endif

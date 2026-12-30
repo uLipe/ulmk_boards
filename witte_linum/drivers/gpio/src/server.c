@@ -5,6 +5,10 @@
  */
 #include <ulmk/microkernel.h>
 #include <stdint.h>
+#ifdef ULMK_USERSPACE_DRIVERS
+#include <ulmk/driver.h>
+#define GPIO_MSG_EDGES		5u
+#endif
 #include "gpio_internal.h"
 #include "board_config.h"
 #include <pinmux.h>
@@ -14,6 +18,9 @@
 #define GPIO_STACK_SIZE		1536u
 
 ulmk_ep_t g_gpio_eps[GPIO_MAX];
+#ifdef ULMK_USERSPACE_DRIVERS
+static ulmk_tid_t servers[GPIO_MAX] __attribute__((section(".user_bss")));
+#endif
 
 static int do_config(uint16_t enc, uint32_t dir, uint32_t pull)
 {
@@ -47,6 +54,11 @@ static int dispatch(const ulmk_msg_t *msg, int *level)
 		return gpio_write_level(pin, (int)arg);
 	case GPIO_MSG_GET:
 		return gpio_read_level(pin, level);
+#ifdef ULMK_USERSPACE_DRIVERS
+	case GPIO_MSG_EDGES:
+		*level = GPIO_EVT_NONE;
+		return ULMK_OK;
+#endif
 	case GPIO_MSG_SUBSCRIBE:
 		return ULMK_ENOTSUP;
 	default:
@@ -105,6 +117,28 @@ ulmk_tid_t gpio_init(uint8_t n)
 		ulmk_ep_destroy(ep);
 		return ULMK_TID_INVALID;
 	}
+#ifdef ULMK_USERSPACE_DRIVERS
+	servers[n] = tid;
+#endif
 	g_gpio_eps[n] = ep;
 	return tid;
 }
+
+#ifdef ULMK_USERSPACE_DRIVERS
+int ulmk_start_gpio(const struct ulmk_device_desc *desc, const ulmk_boot_info_t *info,
+		    struct ulmk_device_binding *out)
+{
+	uint8_t n = desc->instance;
+
+	(void)info;
+	if (n >= GPIO_MAX) {
+		return ULMK_EINVAL;
+	}
+	if (g_gpio_eps[n] == ULMK_EP_INVALID) {
+		return ULMK_ESRCH;
+	}
+	out->ep = g_gpio_eps[n];
+	out->server = servers[n];
+	return ULMK_OK;
+}
+#endif

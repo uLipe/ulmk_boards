@@ -2,7 +2,7 @@
 #include <pinmux.h>
 #include <pwm.h>
 #include "board_ll.h"
-#include "../../../../common/pwm/_hardware.h"
+#include <pwm/_hardware.h>
 
 struct timer_route {
 	uintptr_t base;

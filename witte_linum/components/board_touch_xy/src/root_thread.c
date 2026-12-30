@@ -1,32 +1,46 @@
 /* SPDX-License-Identifier: MIT */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
-#include <touch.h>
+#include <ulmk/input.h>
 #include "board_console.h"
-#include "board_services.h"
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
-	uint16_t x;
-	uint16_t y;
+	ulmk_input_t input = {0};
+	ulmk_input_event_t event;
+	uint16_t x = 0u;
+	uint16_t y = 0u;
+	int pressed = 0;
 	int ret;
 
-	if (board_panel_init(info, BOARD_PANEL_TOUCH) != ULMK_OK) {
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
+	ret = ulmk_device_open("/dev/input0", &input.dev);
+	if (ret != ULMK_OK) {
+		board_console_printf("touch open err=%d\r\n", ret);
 		ulmk_thread_exit();
 	}
 
 	board_console_puts("\r\ntouch xy\r\nwaiting for touch...\r\n");
 	for (;;) {
-		ret = touch_wait(0u, 0u);
-		if (ret != ULMK_OK) {
+		ret = ulmk_input_wait(&input, &event, 0u);
+		if (ret == ULMK_ESRCH) {
+			board_console_printf("touch read err=%d\r\n", ret);
+			continue;
+		}
+		if (ret != 1) {
 			board_console_printf("touch wait err=%d\r\n", ret);
 			ulmk_thread_exit();
 		}
-		ret = touch_read_xy(0u, &x, &y);
-		if (ret == ULMK_OK) {
+		if (event.type == ULMK_INPUT_ABS && event.code == ULMK_INPUT_ABS_X) {
+			x = event.value;
+		} else if (event.type == ULMK_INPUT_ABS && event.code == ULMK_INPUT_ABS_Y) {
+			y = event.value;
+		} else if (event.type == ULMK_INPUT_KEY && event.code == ULMK_INPUT_KEY_TOUCH) {
+			pressed = event.value;
+		} else if (event.type == ULMK_INPUT_SYNC && pressed) {
 			board_console_printf("touch x=%u y=%u\r\n", x, y);
-		} else {
-			board_console_printf("touch read err=%d\r\n", ret);
 		}
 	}
 }

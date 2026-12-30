@@ -91,4 +91,5 @@ foreach(_src IN LISTS ULMK_BOARD_SOURCES)
 		${ULMK_BOARD_STM32_INCLUDES})
 endforeach()
 
+set(ULMK_EXTRA_DRIVER_BINDINGS screen=SCREEN touch=INPUT qspi=CUSTOM)
 include("${CMAKE_CURRENT_LIST_DIR}/../common/drivers.cmake")

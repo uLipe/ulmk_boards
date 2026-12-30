@@ -8,6 +8,8 @@
 #define TOUCH_MSG_WAIT		0x10u /* words[0]=timeout_ms */
 #define TOUCH_MSG_READ_XY	0x11u /* -> x, y */
 #define TOUCH_MSG_POLL		0x12u /* non-blocking; returns 1/0 + x,y */
+#define TOUCH_MSG_INFO		0x13u
+#define TOUCH_CAP_POINTER	(1u << 0)
 
 extern ulmk_ep_t g_touch_ep;
 
@@ -27,6 +29,12 @@ static inline void touch_pack_reply(ulmk_msg_t *reply, int rc, uint16_t x, uint1
 	reply->words[0] = (uint32_t)rc;
 	reply->words[1] = x;
 	reply->words[2] = y;
+}
+
+static inline void touch_pack_info(ulmk_msg_t *reply)
+{
+	touch_pack_reply(reply, ULMK_OK, ULMK_BOARD_DISPLAY_W, ULMK_BOARD_DISPLAY_H);
+	reply->words[3] = TOUCH_CAP_POINTER;
 }
 
 static inline int touch_unpack_reply(const ulmk_msg_t *reply, uint32_t op,

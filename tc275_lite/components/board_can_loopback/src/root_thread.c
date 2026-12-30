@@ -4,21 +4,16 @@
  */
 
 #include <stdint.h>
+#include <string.h>
+#include <ulmk/can.h>
 #include <ulmk/microkernel.h>
-#include <ulmk/linker.h>
-#include <can.h>
-#include "board_config.h"
 #include "board_console.h"
+#include "board_timer.h"
 
-void board_services_init(const ulmk_boot_info_t *info);
-void board_timer_sleep_us(uint32_t us);
-
-#define CAN_NODE		0u
-#define CAN_BITRATE		500000u
 #define CAN_ID			0x321u
 #define PERIOD_US		200000u
 
-static void print_frame(const char *tag, const can_frame_t *f)
+static void print_frame(const char *tag, const ulmk_can_frame_t *f)
 {
 	board_console_printf(
 		"%s id=0x%X dlc=%u data=%X %X %X %X %X %X %X %X\r\n",
@@ -31,17 +26,18 @@ static void print_frame(const char *tag, const can_frame_t *f)
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
-	ulmk_tid_t tid;
-	can_frame_t tx;
-	can_frame_t rx;
+	ulmk_dev_t dev;
+	ulmk_can_frame_t tx;
+	ulmk_can_frame_t rx;
 	uint32_t seq;
 	int rc;
 
-	board_services_init(info);
-
-	tid = can_init(CAN_NODE, CAN_BITRATE, 1);
-	if (tid == ULMK_TID_INVALID) {
-		board_console_puts("can_init failed\r\n");
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
+	if (ulmk_device_open("/dev/can0", &dev) != ULMK_OK ||
+	    ulmk_can_set_filter(&dev, CAN_ID, ULMK_CAN_ID_MASK) != ULMK_OK) {
+		board_console_puts("CAN setup failed\r\n");
 		ulmk_thread_exit();
 	}
 
@@ -64,21 +60,24 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 		tx.data[6] = 0xBAu;
 		tx.data[7] = 0xBEu;
 
-		rc = can_send(CAN_NODE, &tx);
+		rc = ulmk_can_send(&dev, &tx);
 		if (rc != ULMK_OK) {
-			board_console_printf(
-				"can_send failed rc=%d diag=0x%X\r\n",
-				rc, can_last_diag());
+			board_console_printf("can_send failed rc=%d\r\n", rc);
 		} else {
 			print_frame("tx", &tx);
-			rc = can_recv(CAN_NODE, &rx);
-			if (rc != ULMK_OK)
-				board_console_printf(
-					"can_recv failed %d\r\n", rc);
-			else
+			rc = ulmk_can_recv(&dev, &rx);
+			if (rc != ULMK_OK) {
+				board_console_printf("can_recv failed %d\r\n", rc);
+			} else if (rx.id != tx.id || rx.dlc != tx.dlc ||
+				   memcmp(rx.data, tx.data, tx.dlc)) {
+				board_console_puts("CAN loopback mismatch\r\n");
+			} else {
 				print_frame("rx", &rx);
+			}
 		}
 		seq++;
-		board_timer_sleep_us(PERIOD_US);
+		if (board_timer_sleep_us_checked(PERIOD_US) != ULMK_OK) {
+			ulmk_thread_exit();
+		}
 	}
 }

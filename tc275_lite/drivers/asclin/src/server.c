@@ -1,6 +1,12 @@
 /* SPDX-License-Identifier: MIT */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
+#ifdef ULMK_USERSPACE_DRIVERS
+#include <ulmk/driver.h>
+#include "../../../../common/_caps.h"
+#define ASCLIN_MSG_DRAIN	5u
+#define ASCLIN_MSG_CAPS		6u
+#endif
 #include <pinmux.h>
 #include "asclin_internal.h"
 #include "_tc27d.h"
@@ -17,6 +23,9 @@ struct asclin_instance {
 	uint16_t numer;
 	ulmk_ep_t ep;
 	ulmk_notif_t notif;
+#ifdef ULMK_USERSPACE_DRIVERS
+	ulmk_tid_t server;
+#endif
 	bool tx_bound;
 	bool rx_bound;
 };
@@ -87,6 +96,12 @@ static int handle(struct uart *uart, const struct asclin_instance *a,
 	uint8_t data;
 	int rc;
 
+#ifdef ULMK_USERSPACE_DRIVERS
+	if (msg->label == ASCLIN_MSG_DRAIN) {
+		/* Only FIFO IRQs are routed; TFL cannot prove the last stop bit. */
+		return ULMK_ENOTSUP;
+	}
+#endif
 	if (msg->label == ASCLIN_MSG_SET_BAUD) {
 		numer = baud_numerator(arg, a->fa_hz);
 		if (!numer) {
@@ -116,6 +131,26 @@ static int handle(struct uart *uart, const struct asclin_instance *a,
 	return ULMK_OK;
 }
 
+static ulmk_msg_t dispatch(struct uart *uart, const struct asclin_instance *a,
+			   const ulmk_msg_t *msg, int status)
+{
+	uint8_t byte = 0u;
+
+	if (status != ULMK_OK || msg->label == ASCLIN_MSG_READY) {
+		return asclin_reply(status, 0u);
+	}
+#ifdef ULMK_USERSPACE_DRIVERS
+	if (msg->label == ASCLIN_MSG_CAPS) {
+		uint32_t scale = ASCLIN_DENOM * 16u;
+
+		return uart_caps_reply((a->fa_hz / 2u + scale - 1u) / scale,
+				       a->fa_hz / 16u, false);
+	}
+#endif
+	status = handle(uart, a, msg, &byte);
+	return asclin_reply(status, byte);
+}
+
 static void asclin_server(void *arg)
 {
 	const struct asclin_instance *a = arg;
@@ -123,21 +158,14 @@ static void asclin_server(void *arg)
 	ulmk_msg_t msg;
 	ulmk_msg_t reply;
 	ulmk_tid_t sender;
-	uint8_t byte;
 	int status;
-	int rc;
 
 	status = prepare(&uart, a);
 	for (;;) {
 		if (ulmk_ep_recv(a->ep, &msg, &sender) != ULMK_OK) {
 			continue;
 		}
-		byte = 0;
-		rc = status;
-		if (status == ULMK_OK && msg.label != ASCLIN_MSG_READY) {
-			rc = handle(&uart, a, &msg, &byte);
-		}
-		reply = asclin_reply(rc, byte);
+		reply = dispatch(&uart, a, &msg, status);
 		if (ulmk_ep_reply(sender, &reply) != ULMK_OK) {
 			continue;
 		}
@@ -244,6 +272,32 @@ ulmk_tid_t asclin_init(uint8_t n, const asclin_pins_t *pins,
 		ulmk_ep_destroy(a->ep);
 		return ULMK_TID_INVALID;
 	}
+#ifdef ULMK_USERSPACE_DRIVERS
+	a->server = tid;
+#endif
 	g_asclin_eps[n] = a->ep;
 	return tid;
 }
+
+#ifdef ULMK_USERSPACE_DRIVERS
+int ulmk_start_uart(const struct ulmk_device_desc *desc, const ulmk_boot_info_t *info,
+		    struct ulmk_device_binding *out)
+{
+	uint8_t n = desc->instance;
+
+	(void)info;
+	if (n >= ASCLIN_MAX) {
+		return ULMK_EINVAL;
+	}
+	if (g_asclin_eps[n] == ULMK_EP_INVALID) {
+		return ULMK_ESRCH;
+	}
+	/* The boot console owns the initial baud; discovery must not retune it. */
+	if (desc->config && desc->config != ULMK_BOARD_CONSOLE_BAUD) {
+		return ULMK_EINVAL;
+	}
+	out->ep = g_asclin_eps[n];
+	out->server = instances[n].server;
+	return ULMK_OK;
+}
+#endif

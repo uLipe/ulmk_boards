@@ -2,8 +2,9 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <i2c.h>
 #include "dma_internal.h"
-#include "../../common/i2c/server.c"
+#include <i2c/server.c>
 
 ulmk_ep_t g_dma_ep = 2u;
 static struct i2c_bus bus;
@@ -35,6 +36,18 @@ int i2c_hw_phase(struct i2c_bus *instance, uint8_t addr7, uint8_t *data,
 		rc = dma_wait(slot, read ? data : NULL, read ? len : 0u, 500u);
 	}
 	return rc;
+}
+
+int i2c_hw_write_read(struct i2c_bus *instance, uint8_t addr7, uint8_t *data,
+		      uint8_t wlen, uint8_t rlen)
+{
+	/* The native touch codec must keep using the original STOP-separated ABI. */
+	(void)instance;
+	(void)addr7;
+	(void)data;
+	(void)wlen;
+	(void)rlen;
+	abort();
 }
 
 static int dma_call_mock(ulmk_msg_t *msg)

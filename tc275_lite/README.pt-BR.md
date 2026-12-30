@@ -18,8 +18,8 @@ usado nos testes em hardware.
 
 ## Compilar uma aplicação
 
-1. Mantenha `ulmk` e `ulmk_boards` lado a lado. Use Python 3 e Docker no
-   host. O build desta demo nativa no contêiner dispensa USB e `ulmk_apps`.
+1. Mantenha `ulmk`, `ulmk_boards` e `ulmk_userspace_drivers` lado a lado.
+   Use Python 3 e Docker no host. O build desta demo dispensa USB e `ulmk_apps`.
    Acrescente `ulmk_apps` para FreeRTOS e testes de silício.
 2. [Instale os headers TC27D](deps/README.pt-BR.md) uma vez neste checkout da placa.
 3. Na **raiz de `ulmk`**, no host, execute:
@@ -81,7 +81,7 @@ Está seguindo os tutoriais comuns às placas? Continue com [primeiro boot e tem
 | Seu objetivo | Por onde começar |
 |---|---|
 | Alterar o exemplo ou usar outro periférico | [Componentes, pinagem e saídas esperadas](components/README.pt-BR.md) |
-| Escrever um cliente ou portar uma aplicação | [Iniciar um driver e acompanhar o IPC](drivers/README.pt-BR.md) · [Migração para IPC nativo](components/README.pt-BR.md#migre-as-quatro-demos-do-device-manager) |
+| Escrever um cliente ou portar uma aplicação | [Iniciar um driver e acompanhar o IPC](drivers/README.pt-BR.md) · [Perfis de dispositivos](components/README.pt-BR.md#migre-as-quatro-demos-do-device-manager) |
 | Manter o BSP | [Memória, clocks e permissões](drivers/README.pt-BR.md#referência-de-hardware) · [Integração da iLLD](deps/README.pt-BR.md) · [Manual do kit](https://www.infineon.com/assets/row/public/documents/10/44/infineon-aurix-tc275-lite-kit-usermanual-en.pdf) |
 | Investigar o boot ou a depuração | [Diagnóstico no host](scripts/README-openocd.pt-BR.md) · [Alvos OpenOCD](openocd/README.pt-BR.md) · [Manutenção dos patches](openocd/patches/README.pt-BR.md) |
 | Validar uma imagem ou comparar latências | [Suíte UP/SMP em silício, placa e benchmarks](scripts/README.pt-BR.md) |

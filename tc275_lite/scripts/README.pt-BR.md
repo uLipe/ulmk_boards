@@ -13,7 +13,7 @@
 | O periférico funcionou? | Capture o componente da placa e confira o resultado físico. A mensagem inicial só confirma a partida. |
 | A latência mudou? | Compare capturas de release, separadas do smoke `silicon_wcet`. |
 
-Use os checkouts vizinhos `ulmk`, `ulmk_apps` e `ulmk_boards`, a imagem
+Use os checkouts vizinhos `ulmk`, `ulmk_apps`, `ulmk_boards` e `ulmk_userspace_drivers`, a imagem
 de desenvolvimento do ulmk, [iLLD](../deps/README.pt-BR.md) e [TAS](README-openocd.pt-BR.md).
 As capturas UART exigem Python 3 com pySerial no host. Tenha `fuser`,
 `flock` e `pgrep` disponíveis. Execute os comandos no host, em **`ulmk`**.
@@ -89,7 +89,7 @@ o diretório do ELF no Docker.
 | IPC e interrupções | [ipc_pi](hil-silicon-ipc-pi.sh), [recv_or_notif_race](hil-silicon-recv-or-notif-race.sh), [irq_stress](hil-silicon-irq-stress.sh) |
 | Carga e serviços | [stress](hil-silicon-stress.sh), [wcet](hil-silicon-wcet.sh), [device_manager](hil-silicon-device-manager.sh), [smp_smoke](hil-silicon-smp-smoke.sh) |
 
-`silicon_device_manager` seleciona o componente genérico e servidores simulados
+`silicon_device_manager` usa o protocolo genérico opcional e servidores simulados
 próprios em uma imagem separada. O resultado não valida periféricos nem a
 integração de drivers no BSP.
 

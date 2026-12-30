@@ -67,8 +67,11 @@ static int dispatch(ulmk_msg_t *msg)
 		return ULMK_ECANCELED;
 	}
 	switch (msg->label) {
+	case DISPLAY_MSG_INFO:
 	case DISPLAY_MSG_WRITE:
 		return ULMK_OK;
+	case DISPLAY_MSG_PIXELS:
+		return display_unpack_pixels(msg, (uint16_t *)(uintptr_t)back);
 	case DISPLAY_MSG_FLIP:
 		display_pack_frame(msg, back, NULL, 1);
 		return submit(msg);
@@ -100,6 +103,9 @@ static void display_server(void *arg)
 		result = dispatch(&msg);
 		display_pack_reply(&reply, result,
 				   msg.label == DISPLAY_MSG_WRITE && !result ? back : 0u);
+		if (msg.label == DISPLAY_MSG_INFO && result == ULMK_OK) {
+			display_pack_info(&reply);
+		}
 		if (ulmk_ep_reply(sender, &reply) != ULMK_OK) {
 			continue;
 		}

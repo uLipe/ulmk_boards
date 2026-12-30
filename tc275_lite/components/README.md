@@ -40,7 +40,7 @@ and use the [AMP port](../amp/README.md).
 | Component and source | What to do and observe |
 |---|---|
 | [board_blinky](board_blinky/src/root_thread.c) | LED1/2 alternate every 100 ms. Send `help`, `status`, `led1 on`, `led1 off`, `led2 on` or `led2 off`. Look for `led1=` in the status. |
-| [gpio_led_notify](gpio_led_notify/src/root_thread.c) | Press Button1 on P00.7 to swap the LEDs. Despite the name, the app samples `gpio_get()` every 20 ms, sleeping between calls. P00.7 has no ERU input. |
+| [gpio_led_notify](gpio_led_notify/src/root_thread.c) | Press Button1 on P00.7 to swap the LEDs. Despite the name, the app samples the GPIO every 20 ms, sleeping between calls. P00.7 has no ERU input. |
 | [board_adc_pot](board_adc_pot/src/root_thread.c) | Turn the potentiometer on AN0, VADC G0CH0. `pot raw=` changes at about 5 Hz; full scale is 4095 and the voltage estimate uses 3300 mV. |
 | [board_pwm_led](board_pwm_led/src/root_thread.c) | Watch opposite brightness ramps of about 4 s. GTM TOM0 CH12/13 drives active-low P00.5/P00.6 at 1 kHz, duty in thousandths. |
 | [board_can_loopback](board_can_loopback/src/root_thread.c) | Node 0 transmits to node 1, both in LBM. TX P20.8, RX P20.7 and TLE9251 `#NEN` P20.6 low remain configured. `loopback=0` selects the external path and needs a real bus. |
@@ -63,21 +63,21 @@ call LED IPC in that callback. [board.cmake](../board.cmake) enables
 
 ## Migrate the four Device Manager demos
 
-Remove the `_dm` suffix from the saved selection and build one native
-component per image. Remove the adapter, registry lookup and class handle
-from your root. Check `board_services_start(info)` once, then start optional
-drivers there. Do not start GPIO twice. A failed startup can leave servers
-running: stop dependent work instead of retrying in place.
+Remove the historical `_dm` suffix from saved selections. Each root
+requires `ulmk_userspace_drivers` and selects a [DTS](../dts/board.dts)
+profile. Call `ulmk_device_manager_init(info)` once in root. Stop on
+failure; do not start a second GPIO server or retry a partial startup.
 
-| Select now | Startup and native calls |
+| Component | Profile, path and header |
 |---|---|
-| `board_adc_pot` | `adc_init(0u)`, `adc_config(0u)`, then `adc_read(0u, &raw)`. Use `raw` only on success. |
-| `board_pwm_led` | `pwm_init(0u)` starts the server. Use `pwm_config`, `pwm_enable` and `pwm_set_duty` in thousandths. No separate hardware bind. |
-| `board_can_loopback` | `can_init(0u, 500000u, 1)`, then `can_send` and `can_recv` with `can_frame_t`. Compare ID, DLC and payload. |
-| `gpio_led_notify` | Use the existing GPIO service with `gpio_config` and `gpio_get`. Press the button to test the change. |
+| `board_adc_pot` | `adc0` → `/dev/adc0`, `<ulmk/adc.h>` |
+| `board_pwm_led` | `pwm0` → `/dev/pwm0`, `<ulmk/pwm.h>` |
+| `board_can_loopback` | `can0` → `/dev/can0`, `<ulmk/can.h>` |
+| `gpio_led_notify` | `gpio0` → `/dev/gpio0`, `<ulmk/gpio.h>` |
 
-The [driver guide](../drivers/README.md) shows how to check the server ID and
-the operation status separately. No device class headers are needed.
+Each consumer checks `ulmk_device_open(path, &dev)` before using the
+[typed IPC client](../drivers/README.md). Opening these PURE devices is
+local; only the operations contact the server.
 
 ## One kernel on three cores
 

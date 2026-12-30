@@ -55,6 +55,7 @@ int adc_prepare(ulmk_notif_t ready)
 	if (rc != ULMK_OK) {
 		return rc;
 	}
+	LL_ADC_SetResolution(g_adc, LL_ADC_RESOLUTION_16B);
 	LL_ADC_REG_SetDataTransferMode(g_adc, LL_ADC_REG_DMA_TRANSFER_LIMITED);
 	LL_ADC_ClearFlag_ADRDY(g_adc);
 	LL_ADC_EnableIT_ADRDY(g_adc);
@@ -75,6 +76,14 @@ int adc_one_shot(uint8_t n, uint16_t *out)
 	uint8_t raw[2];
 	int ret;
 
+	/* DMA timeout stops the stream, not the converter. Never arm a new
+	 * destination while the previous trigger can still produce data. */
+	if (LL_ADC_REG_IsConversionOngoing(g_adc)) {
+		return ULMK_ETIMEOUT;
+	}
+	if (LL_ADC_IsActiveFlag_EOC(g_adc)) {
+		(void)LL_ADC_REG_ReadConversionData32(g_adc);
+	}
 	ret = adc_configure_pad(n);
 	if (ret != ULMK_OK) {
 		return ret;

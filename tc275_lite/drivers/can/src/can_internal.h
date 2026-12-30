@@ -54,7 +54,7 @@ static inline void can_pack_send(ulmk_msg_t *msg, const can_frame_t *frame)
 
 static inline int can_unpack_send(const ulmk_msg_t *msg, can_frame_t *frame)
 {
-	if (msg->words[1] > sizeof(frame->data)) {
+	if (msg->words[0] > 0x7ffu || msg->words[1] > sizeof(frame->data)) {
 		return ULMK_EINVAL;
 	}
 	frame->id = msg->words[0];

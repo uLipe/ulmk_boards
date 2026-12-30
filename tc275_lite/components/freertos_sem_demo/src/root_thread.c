@@ -7,6 +7,7 @@
  */
 
 #include <ulmk/microkernel.h>
+#include <ulmk_device.h>
 #include <ulmk/linker.h>
 #include <FreeRTOS.h>
 #include <task.h>
@@ -14,7 +15,6 @@
 
 #include "board_console.h"
 
-void board_services_init(const ulmk_boot_info_t *info);
 
 #define TASK_STACK		512
 #define TASK_PRIO		3
@@ -44,7 +44,9 @@ static void task_b(void *arg)
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 	freertos_ulmk_init();
 
 	board_console_puts("freertos_sem_demo: start\n");

@@ -175,6 +175,10 @@ static int mo_init(Ifx_CAN *mcan, uint8_t index, uint8_t list)
 		ctr.B.SETTXEN1 = 1u;
 		ctr.B.SETDIR = 1u;
 	} else {
+#ifdef ULMK_USERSPACE_DRIVERS
+		/* Until a client sets a filter, accept any standard identifier. */
+		IfxMultican_MsgObj_setAcceptanceMask(mo, 0u, FALSE);
+#endif
 		IfxMultican_MsgObj_setReceiveInterruptNodePointer(mo, IfxMultican_SrcId_0);
 		IfxMultican_MsgObj_setReceiveInterrupt(mo, TRUE);
 		ctr.B.SETRXEN = 1u;
@@ -280,6 +284,9 @@ static int prepare_tx(const struct can_hw *hw, const can_frame_t *f)
 {
 	Ifx_CAN_MO *tx = hw->tx;
 
+	if (IfxMultican_Node_getPointer(hw->mcan, IfxMultican_NodeId_0)->SR.B.BOFF) {
+		return ULMK_ECANCELED;
+	}
 	/* A timeout ends the wait, not ownership by the controller. */
 	if (tx->STAT.B.TXRQ) {
 		return ULMK_ETIMEOUT;
@@ -296,16 +303,15 @@ static int prepare_tx(const struct can_hw *hw, const can_frame_t *f)
 	return ULMK_OK;
 }
 
+/* Suppress only the INT0 request. The RX object keeps accepting frames. */
+static void rx_interrupt(const struct can_hw *hw, bool enable)
+{
+	IfxMultican_MsgObj_setReceiveInterrupt(hw->rx, enable);
+}
+
 static void request_tx(const struct can_hw *hw)
 {
 	mo_set(hw->tx, IfxMultican_MsgObjStatusFlag_transmitRequest);
-}
-
-static bool tx_complete(const struct can_hw *hw)
-{
-	Ifx_CAN_MO_STAT status = hw->tx->STAT;
-
-	return status.B.TXPND && !status.B.TXRQ;
 }
 
 static bool rx_available(const struct can_hw *hw)
@@ -317,6 +323,22 @@ static bool rx_pending(const struct can_hw *hw)
 {
 	return hw->rx->STAT.B.RXPND;
 }
+
+#ifdef ULMK_USERSPACE_DRIVERS
+static void hw_set_filter(const struct can_hw *hw, uint32_t id, uint32_t mask)
+{
+	Ifx_CAN_MO *rx = hw->rx;
+
+	/* Invalidate the mailbox while changing ID and mask as a pair. */
+	mo_clr(rx, IfxMultican_MsgObjStatusFlag_messageValid);
+	mo_clr(rx, IfxMultican_MsgObjStatusFlag_newData);
+	mo_clr(rx, IfxMultican_MsgObjStatusFlag_receivePending);
+	IfxMultican_MsgObj_setMessageId(rx, id, FALSE);
+	IfxMultican_MsgObj_setAcceptanceMask(rx, mask, FALSE);
+	IfxMultican_MsgObj_setMatchingId(rx, TRUE);
+	mo_set(rx, IfxMultican_MsgObjStatusFlag_messageValid);
+}
+#endif
 
 static int hw_rx_frame(const struct can_hw *hw, can_frame_t *f)
 {

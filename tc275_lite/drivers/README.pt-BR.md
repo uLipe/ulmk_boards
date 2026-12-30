@@ -6,66 +6,18 @@
 
 ## Iniciar os serviços necessários à aplicação
 
-Em `ulmk_root_thread`, chame [board_services_start](../board_services.c)
-uma vez. A função verifica o recurso ASCLIN0 e inicia pinmux, console,
-temporização, GPIO e LEDs. O wrapper `board_services_init(info)` encerra a
-raiz em caso de falha. Escolha **uma** das entradas. Inicie os servidores
-opcionais na raiz, nunca de outro servidor. Não repita uma partida parcial.
+O [manifesto do ADC](../components/board_adc_pot/CMakeLists.txt) requer
+`ulmk_userspace_drivers` e seleciona `adc0`. No [DTS](../dts/board.dts),
+`adc0` precisa do recurso VADC e depende de `base`, que inicia os
+[serviços da placa](../board_services.c). A [raiz](../components/board_adc_pot/src/root_thread.c)
+verifica `ulmk_device_manager_init(info)` antes de abrir `/dev/adc0`.
+Não inicie os mesmos serviços à mão nem repita uma partida parcial.
 
-Esta raiz inicia o I2C0 e imprime uma amostra do potenciômetro. Use-a no
-lugar da raiz de um componente, nunca junto com outra raiz.
-
-```c
-#include <stdint.h>
-#include <ulmk/microkernel.h>
-#include <adc.h>
-#include <i2c.h>
-#include "board_config.h"
-#include "board_console.h"
-#include "board_services.h"
-
-void ulmk_root_thread(const ulmk_boot_info_t *info)
-{
-	uint16_t raw;
-	int rc;
-
-	if (board_services_start(info) != ULMK_OK) {
-		ulmk_thread_exit();
-	}
-	if (i2c_init(0u, ULMK_BOARD_I2C0_BITRATE_HZ) == ULMK_TID_INVALID) {
-		board_console_puts("i2c_init failed\r\n");
-		ulmk_thread_exit();
-	}
-	if (adc_init(0u) == ULMK_TID_INVALID) {
-		board_console_puts("adc_init failed\r\n");
-		ulmk_thread_exit();
-	}
-	rc = adc_config(0u);
-	if (rc == ULMK_OK) {
-		rc = adc_read(0u, &raw);
-	}
-	if (rc == ULMK_OK) {
-		board_console_printf("pot raw=%u\r\n", (uint32_t)raw);
-	} else {
-		board_console_printf("ADC channel 0 failed rc=%d\r\n", rc);
-	}
-	ulmk_thread_exit();
-}
-```
-
-- [I2C](i2c/include/i2c.h): `i2c_init(uint8_t n, uint32_t bitrate_hz)`
-  aceita 100000 Hz ou zero para o padrão. A [inicialização](i2c/src/server.c)
-  rejeita outras taxas; a [partida da placa](../board_init.c) programa o divisor
-  sob EndInit. Use o [scanner](../components/board_i2c_scanner/src/root_thread.c)
-  para exercitar `i2c_probe()`. Um TID válido não prova que um dispositivo respondeu.
-- [ADC](adc/include/adc.h): `adc_init(uint8_t n)` seleciona o módulo 0.
-  O zero em `adc_config(0u)` e `adc_read(0u, &raw)` seleciona o canal
-  lógico 0. O [cliente](adc/src/client.c) o traduz para grupo 0, canal 0.
-  Confira o retorno antes de ler a saída.
-- [CAN](can/include/can.h): `can_init(0u, 500000u, 1)` seleciona loopback.
-  [PWM](pwm/include/pwm.h): `pwm_init(0u)` inicia um servidor GTM para
-  os canais 0 e 1. Confira o TID do servidor e depois o retorno de cada
-  operação. Veja as [demos nativas](../components/README.pt-BR.md).
+O [scanner](../components/board_i2c_scanner/src/root_thread.c) seleciona
+`i2c0` e abre `/dev/i2c0`. A abertura não prova que um dispositivo respondeu.
+A [partida da placa](../board_init.c) programa o divisor sob EndInit.
+Os clientes portáveis ficam em `../ulmk_userspace_drivers`; consumidores
+nativos como o [port AMP](../amp/README.pt-BR.md) têm sua própria partida.
 
 ## Acompanhar uma recepção CAN
 
@@ -74,11 +26,13 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 [Fonte Draw.io](../../docs/assets/diagrams/driver.pt-BR.drawio)
 
 1. A [aplicação](../components/board_can_loopback/src/root_thread.c)
-   chama `can_recv()`. O [cliente](can/src/client.c) envia `CAN_MSG_RECV`
-   ao endpoint da instância. Ele nunca acessa os registradores.
+   abre `/dev/can0` sem IPC. O cliente tipado de `<ulmk/can.h>` envia pedidos
+   de recepção diretamente ao endpoint da instância, sem acessar registradores.
 2. O [servidor](can/src/server.c) mapeia MultiCAN. TX e RX compartilham uma
-   IRQ. O sucesso de TX exige `TXPND` com `TXRQ` zerado, não um quadro recebido.
-   `can_recv()` verifica `NEWDAT` e bloqueia na notificação se necessário.
+   IRQ. Durante a única espera de 20 ms do kernel por TX, o servidor mascara
+   a interrupção de RX sem desativar a recepção. Não precisa mapear um timer.
+   O sucesso de TX exige `TXPND` com `TXRQ` zerado, não um quadro recebido.
+   O servidor verifica `NEWDAT` e bloqueia na notificação se necessário.
 3. O servidor lê o quadro e responde por IPC. O cliente desempacota o
    resultado. A aplicação o imprime via [board_console](../board_console.c),
    outro cliente IPC do [ASCLIN](asclin/src/server.c), que usa interrupções

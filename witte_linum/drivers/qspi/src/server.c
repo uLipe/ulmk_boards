@@ -9,6 +9,55 @@ ulmk_ep_t g_qspi_ep __attribute__((section(".user_bss")));
 static ulmk_ep_t startup_ep __attribute__((section(".user_bss")));
 static ulmk_tid_t server_tid __attribute__((section(".user_bss")));
 
+#ifdef ULMK_USERSPACE_DRIVERS
+#include <ulmk/driver.h>
+
+static bool custom __attribute__((section(".user_bss")));
+
+static int session(void *ctx)
+{
+	(void)ctx;
+	return ULMK_OK;
+}
+
+static int read_jedec(void *ctx, uint32_t req, uint32_t *args, uint32_t count)
+{
+	struct qspi_status status = { 0 };
+	uint8_t id[3];
+	int rc;
+
+	(void)ctx;
+	if (req != QSPI_IOCTL_JEDEC) {
+		return ULMK_ENOTSUP;
+	}
+	if (count < 4u) {
+		return ULMK_EINVAL;
+	}
+	rc = qspi_hw_read(false, 0x9fu, id, sizeof(id), QSPI_WAIT_MS, &status);
+	args[0] = (uint32_t)rc;
+	args[1] = rc == ULMK_OK ? id[0] | (id[1] << 8) | ((uint32_t)id[2] << 16) : 0u;
+	args[2] = status.sr;
+	args[3] = status.cr;
+	return rc;
+}
+
+static const struct ulmk_dev_ops qspi_ops = {
+	.open = session,
+	.close = session,
+	.ioctl = read_jedec,
+};
+
+int ulmk_start_qspi(const struct ulmk_device_desc *desc,
+		    const ulmk_boot_info_t *info, struct ulmk_device_binding *out)
+{
+	(void)info;
+	custom = true;
+	out->server = qspi_init(desc->instance);
+	out->ep = g_qspi_ep;
+	return out->server == ULMK_TID_INVALID ? ULMK_ENOMEM : ULMK_OK;
+}
+#endif
+
 static int qspi_dispatch(const ulmk_msg_t *msg, ulmk_msg_t *reply)
 {
 	struct qspi_status status = {0};
@@ -36,14 +85,21 @@ static void qspi_server(void *arg)
 
 	for (;;) {
 		ulmk_msg_t reply = {0};
+		int rc;
 
 		if (ulmk_ep_recv(ep, &msg, &sender) != ULMK_OK) {
 			continue;
 		}
-		qspi_set_status(&reply, qspi_dispatch(&msg, &reply));
+		rc = qspi_dispatch(&msg, &reply);
+		qspi_set_status(&reply, rc);
 		if (ulmk_ep_reply(sender, &reply) != ULMK_OK) {
 			continue;
 		}
+#ifdef ULMK_USERSPACE_DRIVERS
+		if (custom && msg.label == QSPI_START && rc == ULMK_OK) {
+			ulmk_dev_serve(ep, &qspi_ops, NULL);
+		}
+#endif
 	}
 }
 

@@ -8,8 +8,14 @@
 #define DISPLAY_MSG_WRITE	0x10u /* -> phys of back buffer */
 #define DISPLAY_MSG_FLIP	0x11u
 #define DISPLAY_MSG_ON		0x12u
+#define DISPLAY_MSG_INFO	0x13u
+#define DISPLAY_MSG_PIXELS	0x15u
 #define DISPLAY_MSG_PRESENT	0x16u /* words[1]=phys */
 #define DISPLAY_MSG_RECT	0x17u /* last, phys, x, y, w, h */
+
+#define DISPLAY_RGB565		1u
+#define DISPLAY_CAP_DIRECT	(1u << 0)
+#define DISPLAY_CAP_VSYNC	(1u << 1)
 
 extern ulmk_ep_t g_display_ep;
 
@@ -75,6 +81,33 @@ static inline void display_pack_on(ulmk_msg_t *msg, int on)
 static inline int display_enabled(const ulmk_msg_t *msg)
 {
 	return msg->words[0] != 0u;
+}
+
+static inline void display_pack_info(ulmk_msg_t *reply)
+{
+	reply->words[1] = DISPLAY_W | (DISPLAY_H << 16);
+	reply->words[2] = DISPLAY_RGB565;
+	reply->words[3] = DISPLAY_CAP_DIRECT | DISPLAY_CAP_VSYNC;
+	reply->words[4] = ULMK_BOARD_SDRAM_BASE;
+	reply->words[5] = DISPLAY_FB_MAP_SIZE;
+}
+
+static inline int display_unpack_pixels(const ulmk_msg_t *msg, uint16_t *fb)
+{
+	uint32_t x = msg->words[0] & UINT16_MAX;
+	uint32_t y = msg->words[0] >> 16;
+	uint32_t count = msg->words[1];
+	uint32_t i;
+
+	if (count > 8u || !display_valid_rect(x, y, count, 1u)) {
+		return ULMK_EINVAL;
+	}
+	for (i = 0u; i < count; i++) {
+		uint32_t pair = msg->words[2u + i / 2u];
+
+		fb[y * DISPLAY_W + x + i] = (uint16_t)(pair >> ((i & 1u) * 16u));
+	}
+	return ULMK_OK;
 }
 
 static inline void display_pack_reply(ulmk_msg_t *reply, int rc, uint32_t addr)

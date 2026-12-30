@@ -12,11 +12,11 @@
  */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
+#include <ulmk_device.h>
 #include "board_config.h"
 #include "board_console.h"
 #include "board_leds.h"
 
-void board_services_init(const ulmk_boot_info_t *info);
 
 #define STM_OFF_TIM0	0x010u
 #define STM_OFF_CMP0	0x030u
@@ -75,7 +75,9 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	int phase;
 	int rc;
 
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 
 	/*
 	 * pinmux GPIO out on P00.5/P00.6 (active-low).  board_services may

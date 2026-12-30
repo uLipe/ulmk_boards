@@ -1,6 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
+#ifdef ULMK_USERSPACE_DRIVERS
+#include <ulmk/driver.h>
+#include "../../../../common/_caps.h"
+#define ADC_MSG_CAPS		3u
+#endif
 #include "adc_internal.h"
 #include "_tc27d.h"
 
@@ -67,21 +72,30 @@ static int convert_once(struct adc_state *a, uint16_t *sample)
 	return finish(a, sample);
 }
 
-static int handle(struct adc_state *a, const ulmk_msg_t *msg, uint16_t *sample)
+static ulmk_msg_t handle(struct adc_state *a, const ulmk_msg_t *msg)
 {
-	int rc;
+	uint16_t sample = 0u;
+	int rc = ULMK_OK;
 
+#ifdef ULMK_USERSPACE_DRIVERS
+	if (msg->label == ADC_MSG_CAPS) {
+		return adc_caps_reply(1u, 12u, ULMK_BOARD_VADC_VAREF_MV);
+	}
+#endif
 	if (!adc_valid(msg)) {
-		return ULMK_EINVAL;
+		return adc_reply(ULMK_EINVAL, 0u);
 	}
 	if (!a->ready) {
 		rc = converter_init(&a->adc);
 		if (rc != ULMK_OK) {
-			return rc;
+			return adc_reply(rc, 0u);
 		}
 		a->ready = true;
 	}
-	return msg->label == ADC_MSG_CONFIG ? ULMK_OK : convert_once(a, sample);
+	if (msg->label == ADC_MSG_READ) {
+		rc = convert_once(a, &sample);
+	}
+	return adc_reply(rc, rc == ULMK_OK ? sample : 0u);
 }
 
 static void adc_server(void *arg)
@@ -91,15 +105,12 @@ static void adc_server(void *arg)
 	ulmk_msg_t msg;
 	ulmk_msg_t reply;
 	ulmk_tid_t sender;
-	uint16_t sample;
-	int rc;
 
 	for (;;) {
 		if (ulmk_ep_recv(a->ep, &msg, &sender) != ULMK_OK) {
 			continue;
 		}
-		rc = handle(&state, &msg, &sample);
-		reply = adc_reply(rc, rc == ULMK_OK && msg.label == ADC_MSG_READ ? sample : 0u);
+		reply = handle(&state, &msg);
 		if (ulmk_ep_reply(sender, &reply) != ULMK_OK) {
 			continue;
 		}
@@ -161,3 +172,23 @@ ulmk_tid_t adc_init(uint8_t n)
 	ulmk_ep_destroy(instance.ep);
 	return ULMK_TID_INVALID;
 }
+
+#ifdef ULMK_USERSPACE_DRIVERS
+int ulmk_start_adc(const struct ulmk_device_desc *desc, const ulmk_boot_info_t *info,
+		   struct ulmk_device_binding *out)
+{
+	ulmk_tid_t tid;
+
+	(void)info;
+	if (desc->instance != 0u) {
+		return ULMK_EINVAL;
+	}
+	tid = adc_init(desc->instance);
+	if (tid == ULMK_TID_INVALID) {
+		return ULMK_ESRCH;
+	}
+	out->server = tid;
+	out->ep = g_adc_ep;
+	return ULMK_OK;
+}
+#endif

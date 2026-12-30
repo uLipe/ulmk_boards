@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include <i2c.h>
-#include "../../../../common/i2c/_server.h"
+#include <i2c/_server.h>
 
 ulmk_tid_t i2c_init(uint8_t n, uint32_t bitrate_hz)
 {
@@ -14,5 +14,6 @@ ulmk_tid_t i2c_init(uint8_t n, uint32_t bitrate_hz)
 		return ULMK_TID_INVALID;
 	}
 	return i2c_spawn(&attr, n, ULMK_BOARD_I2C0_BITRATE_HZ,
-			 ULMK_BOARD_IRQ_I2C0_P, ULMK_BOARD_SRC_I2C0_P);
+			 ULMK_BOARD_IRQ_I2C0_P, ULMK_BOARD_SRC_I2C0_P,
+			 I2C_COUNT_8);
 }

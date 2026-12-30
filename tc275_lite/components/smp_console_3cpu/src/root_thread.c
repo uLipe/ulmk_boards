@@ -8,11 +8,11 @@
 
 #include <stdint.h>
 #include <ulmk/microkernel.h>
+#include <ulmk_device.h>
 #include <ulmk/linker.h>
 #include "board_config.h"
 #include "board_console.h"
 
-void board_services_init(const ulmk_boot_info_t *info);
 void board_timer_sleep_us(uint32_t us);
 
 #define PERIOD_US	500000u
@@ -51,7 +51,9 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	ulmk_tid_t tid;
 	uint32_t cpu;
 
-	board_services_init(info);
+	if (ulmk_device_manager_init(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 	g_seen_mask = 0u;
 
 	board_console_puts("\r\n");

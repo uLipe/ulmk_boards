@@ -5,6 +5,10 @@
  */
 #include <ulmk/microkernel.h>
 #include <stdint.h>
+#ifdef ULMK_USERSPACE_DRIVERS
+#include <ulmk/driver.h>
+#define GPIO_MSG_EDGES		5u
+#endif
 #include <pinmux.h>
 #include "gpio_internal.h"
 #include "board_config.h"
@@ -28,6 +32,9 @@ struct gpio_inst {
 	struct gpio_sub subs[GPIO_MAX_SUBS];
 	ulmk_ep_t ep;
 	ulmk_notif_t irq_notif;
+#ifdef ULMK_USERSPACE_DRIVERS
+	ulmk_tid_t server;
+#endif
 };
 
 ulmk_ep_t g_gpio_eps[GPIO_MAX] __attribute__((section(".user_bss")));
@@ -57,7 +64,14 @@ static int do_subscribe(struct gpio_inst *inst, uint16_t enc, uint32_t edge,
 	bool armed = false;
 	uint32_t i;
 
-	if (!rp || edge == GPIO_EVT_NONE || edge > GPIO_EVT_BOTH ||
+	if (!rp) {
+#ifdef ULMK_USERSPACE_DRIVERS
+		return ULMK_ENOTSUP;
+#else
+		return ULMK_EINVAL;
+#endif
+	}
+	if (edge == GPIO_EVT_NONE || edge > GPIO_EVT_BOTH ||
 	    bit > 31u || n == ULMK_NOTIF_INVALID) {
 		return ULMK_EINVAL;
 	}
@@ -139,6 +153,11 @@ static int dispatch(struct gpio_inst *inst, const ulmk_msg_t *msg,
 		return pinmux_set(req.pin, (int)req.arg);
 	case GPIO_MSG_GET:
 		return pinmux_get(req.pin, value);
+#ifdef ULMK_USERSPACE_DRIVERS
+	case GPIO_MSG_EDGES:
+		*value = eru_lookup(req.pin) ? GPIO_EVT_BOTH : GPIO_EVT_NONE;
+		return irq_rc;
+#endif
 	case GPIO_MSG_SUBSCRIBE:
 		if (irq_rc != ULMK_OK) {
 			return irq_rc;
@@ -229,6 +248,9 @@ ulmk_tid_t gpio_init(uint8_t n)
 	if (ipc_tid != ULMK_TID_INVALID && ipc_tid != (ulmk_tid_t)ULMK_EPERM) {
 		if (ulmk_ep_call(ep, &ready) == ULMK_OK &&
 		    gpio_status(&ready, NULL) == ULMK_OK) {
+#ifdef ULMK_USERSPACE_DRIVERS
+			inst->server = ipc_tid;
+#endif
 			g_gpio_eps[n] = ep;
 			return ipc_tid;
 		}
@@ -238,3 +260,22 @@ ulmk_tid_t gpio_init(uint8_t n)
 	(void)ulmk_ep_destroy(ep);
 	return ULMK_TID_INVALID;
 }
+
+#ifdef ULMK_USERSPACE_DRIVERS
+int ulmk_start_gpio(const struct ulmk_device_desc *desc, const ulmk_boot_info_t *info,
+		    struct ulmk_device_binding *out)
+{
+	uint8_t n = desc->instance;
+
+	(void)info;
+	if (n >= GPIO_MAX) {
+		return ULMK_EINVAL;
+	}
+	if (g_gpio_eps[n] == ULMK_EP_INVALID) {
+		return ULMK_ESRCH;
+	}
+	out->ep = g_gpio_eps[n];
+	out->server = g_gpio[n].server;
+	return ULMK_OK;
+}
+#endif

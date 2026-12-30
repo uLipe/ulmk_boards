@@ -8,6 +8,8 @@
 #include "board_config.h"
 
 #define QSPI_MAX	ULMK_BOARD_QSPI_MAX
+/* Custom device reply: status, packed JEDEC ID (LSB first), SR, CR. */
+#define QSPI_IOCTL_JEDEC	0x4100u
 
 ulmk_tid_t qspi_init(uint8_t n);
 int qspi_cmd_read(uint8_t n, uint8_t cmd, uint8_t *data, size_t len);

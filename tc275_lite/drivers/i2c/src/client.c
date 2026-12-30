@@ -10,10 +10,10 @@ static int i2c_call(uint8_t n, uint32_t label, uint8_t addr7,
 	ulmk_msg_t msg;
 	int rc;
 
-	rc = i2c_pack_request(&msg, label, addr7, tx, len);
-	if (rc != ULMK_OK) {
-		return rc;
+	if (len > I2C_XFER_MAX) {
+		return ULMK_EINVAL;
 	}
+	i2c_pack_request(&msg, label, addr7, tx, rx ? 0u : len, rx ? len : 0u);
 	if (n >= I2C_MAX || g_i2c_eps[n] == ULMK_EP_INVALID) {
 		return ULMK_ESRCH;
 	}
@@ -21,7 +21,7 @@ static int i2c_call(uint8_t n, uint32_t label, uint8_t addr7,
 	if (rc != ULMK_OK) {
 		return rc;
 	}
-	return i2c_unpack_reply(&msg, rx, len);
+	return i2c_unpack_count(&msg, rx, len);
 }
 
 int i2c_write(uint8_t n, uint8_t addr7, const uint8_t *data, size_t len)
