@@ -100,19 +100,23 @@ e barreiras, sem decodificar IPC. Não inclua headers privados de outro driver.
 - Para acessos manuais, registre operação, contexto, API descartada, motivo,
   alternativa e teste. No boot inicial, não dependa de globais inicializadas.
 
-Veja o [contrato de PWM](../../../common/pwm/_hardware.h). O [backend do TC275](../../../tc275_lite/drivers/pwm/src/hardware.c)
+Os contratos portáveis ficam em `../ulmk_userspace_drivers/classes/`.
+Compare `pwm/_hardware.h` com os dois backends. O [backend do TC275](../../../tc275_lite/drivers/pwm/src/hardware.c)
 usa clock fixo, assume 1 kHz para frequência zero e limita o duty a 1000.
 O [backend da Linum](../../../witte_linum/drivers/pwm/src/hardware.c) usa prescaler
 e rejeita essas entradas. Teste canais independentes, arredondamento e duty de
-0 e 100% em cada um. O [contrato de I2C](../../../common/i2c/_hardware.h) usa
-fases separadas de START até STOP. Teste limites de tamanho, NACK, perda de arbitragem
+0 e 100% em cada um. Para I2C, consulte `i2c/_hardware.h`.
+Teste limites de tamanho, NACK, perda de arbitragem
 e recuperação. STOP seguido de START não equivale a repeated START. Registre à
 parte os resultados físicos: kit, build, ligações, marcador e recuperação. Um
 scanner sem dispositivo não prova uma transferência com sucesso; GPIO exige
 apertar o botão e CAN externo precisa de outro nó. Sem o kit, o HIL da Linum
 continua pendente.
 
-### O que já pode ser reutilizado
+### Histórico dos pilotos nativos
+
+Estas observações descrevem os pilotos originais dos BSPs, não garantias das
+classes PURE. Valide cada backend de acordo com o contrato atual da classe.
 
 | Classe | Periférico | Limite da reutilização |
 |---|---|---|
@@ -121,7 +125,7 @@ continua pendente.
 | C — API semelhante | GPIO, CAN e ADC | A ERU não tem equivalente implementado na Linum. A conclusão TX do MultiCAN não equivale a enfileirar uma mensagem FDCAN. Uma conversão VADC não tem a mesma posse de buffer do ADC com DMA. |
 | D — específico | GPSR, LTDC, FT5446 | Roteamento, painel e topologia do kit permanecem no BSP. |
 
-Nenhum piloto chega à classe A (cliente, codec e servidor comuns). Rode os
+Nenhum piloto original chegou à classe A (cliente, codec e servidor comuns). Rode os
 [vetores de conformidade](../../../tests/portable/Makefile) antes de promover
 um controlador. A Linum só publica LTDC após validar SDRAM e PLL3 no boot.
 O servidor não mapeia RCC; perder o clock do painel não impede usar o touch.

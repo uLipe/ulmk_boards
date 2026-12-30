@@ -14,22 +14,31 @@ a chamada é síncrona, embora uma interrupção conclua a leitura.
 ## Inicie o servidor antes da chamada
 
 A [raiz da demo JEDEC](../../../witte_linum/components/board_qspi_jedec/src/root_thread.c)
-inicia os serviços da placa e confere o TID de `qspi_init(0u)`. O
+chama `ulmk_device_manager_init(info)` com o perfil `qspi0` e verifica
+`ulmk_device_open("/dev/qspi0", &flash)`. Ao contrário de um dispositivo PURE,
+esse [dispositivo personalizado](../../../witte_linum/dts/board.dts) atende `OPEN` genérico. O
 [servidor](../../../witte_linum/drivers/qspi/src/server.c) recebe apenas o
 recurso QSPI, `ULMK_CAP_MAP_PERIPH` e `ULMK_CAP_IRQ`. A raiz bloqueia em uma
 mensagem de partida. O servidor mapeia o controlador, solicita os pinos por
 pinmux e associa a IRQ **5** da placa (origem NVIC **92**) ao bit **0** de
 uma notificação. Veja [board_config.h](../../../witte_linum/board_config.h).
 Só depois de uma resposta de sucesso o endpoint fica disponível aos clientes.
-Se a preparação do hardware falhar, outra tentativa pode reutilizar o contexto
-do mesmo servidor.
+Não repita a inicialização do gerenciador após uma falha parcial.
 
 ## Defina a mensagem antes de acessar os registradores
 
-A [API pública](../../../witte_linum/drivers/qspi/include/qspi.h) expõe
-`qspi_cmd_read`. A demo usa `qspi_cmd_read_dbg` para obter mais dados de
-diagnóstico. As duas funções usam o mesmo [rótulo interno](../../../witte_linum/drivers/qspi/src/qspi_internal.h).
-Para este pedido, o formato é:
+A demo chama `ulmk_ioctl` com [QSPI_IOCTL_JEDEC](../../../witte_linum/drivers/qspi/include/qspi.h).
+O próprio servidor do controlador executa `ulmk_dev_serve`. Seu callback
+envia `0x9F` e lê três bytes. A resposta usa quatro palavras:
+
+| Palavra | Significado |
+|---|---|
+| 0 | Código de retorno com sinal |
+| 1 | Três bytes do ID, primeiro byte nos bits 7:0, válidos em caso de sucesso |
+| 2, 3 | Valores dos registradores de estado (`SR`) e controle (`CR`) |
+
+O cliente nativo independente usa outro [rótulo interno](../../../witte_linum/drivers/qspi/src/qspi_internal.h).
+Na leitura por comando nativo, o formato é:
 
 | Campo | Pedido | Resposta |
 |---|---|---|
@@ -77,11 +86,12 @@ divide uma escrita de 16 bytes em duas mensagens LOAD de 12 e 4 bytes
 antes de armar o canal. No TC275, `i2c_writeread` faz duas chamadas IPC.
 
 Execute os [testes de codecs](../../../tests/ipc_codecs/Makefile) na raiz
-de `ulmk_boards`, com `ulmk` no mesmo diretório pai:
+de `ulmk_boards`, com `ulmk` e `ulmk_userspace_drivers` no mesmo diretório pai:
 
 ```bash
 docker run --rm --network none --tmpfs /tmp:exec \
   -v "$PWD:/ulmk_boards:ro" -v "$PWD/../ulmk:/ulmk:ro" \
+  -v "$PWD/../ulmk_userspace_drivers:/ulmk_userspace_drivers:ro" \
   -w /ulmk_boards/tests/ipc_codecs ulipe-microkernel:dev \
   make ULMK=/ulmk BUILD=/tmp/codecs clean gen_config all run
 ```
@@ -98,8 +108,8 @@ abaixo no mesmo comando:
   erros do scanner e política de falha do ADC na demo de acelerador.
 - [Transferências da Linum](../../../tests/linum_transfers/Makefile): DMA, QSPI
   com 12/13/16 bytes, FIFO incompleta, timeout, abort e recuperação.
-- [Drivers portáveis](../../../tests/portable/Makefile): compile os mesmos
-  servidores de [PWM](../../../common/pwm/server.c) e [I2C](../../../common/i2c/server.c)
+- [Drivers portáveis](../../../tests/portable/Makefile): compile os servidores
+  de `../ulmk_userspace_drivers/classes/pwm/` e `classes/i2c/`
   com os backends de cada placa. Ambos aguardam uma resposta de partida antes
   de publicar o endpoint. Isso não implica formatos IPC nem limites físicos
   idênticos. Verifique IRQs, cache e temporização nas placas.

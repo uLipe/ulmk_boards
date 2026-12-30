@@ -8,7 +8,8 @@ da gravação só confirma que o gravador conseguiu escrever a imagem.
 
 ## Prepare uma bancada
 
-Coloque `ulmk` e `ulmk_boards` lado a lado. Acrescente `ulmk_apps` para os
+Coloque `ulmk`, `ulmk_boards` e `ulmk_userspace_drivers` lado a lado.
+Acrescente `ulmk_apps` para os
 exemplos gráficos e de silício dos próximos capítulos. Execute os exemplos
 em Bash a partir de **`ulmk/`**. Python 3 e Docker geram a imagem na pasta
 vizinha `build/`. A gravação e a captura rodam no host. Prepare **uma**

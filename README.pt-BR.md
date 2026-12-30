@@ -13,9 +13,10 @@ que permitem rodar o mesmo microkernel em dois kits.
 | Acompanhar o experimento com quadros ou usar três núcleos | [Infineon AURIX TC275 Lite Kit](tc275_lite/README.pt-BR.md) |
 | Controlar uma tela paralela e ler o toque com um único núcleo | [Witte Technology Linum](witte_linum/README.pt-BR.md) |
 
-A thread raiz inicia os serviços solicitados. As aplicações usam clientes
-IPC nativos. Consulte [migração e histórico das placas](docs/pt-BR/reference/index.md)
-para entender a mudança de alvos e a retirada do registro de dispositivos.
+Para as demos de dispositivos, mantenha `ulmk_userspace_drivers` ao lado de
+`ulmk` e `ulmk_boards`. A raiz inicia os serviços selecionados. Clientes PURE
+abrem caminhos localmente e chamam os servidores de hardware diretamente por IPC.
+Consulte [migração e histórico das placas](docs/pt-BR/reference/index.md).
 
 ## Leia em sequência
 

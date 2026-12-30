@@ -8,7 +8,8 @@ only answers whether the programmer could write the image.
 
 ## Prepare one bench
 
-Place `ulmk` and `ulmk_boards` side by side. Add `ulmk_apps` for the
+Place `ulmk`, `ulmk_boards` and `ulmk_userspace_drivers` side by side.
+Add `ulmk_apps` for the
 later graphics and silicon examples. Run the Bash examples from **`ulmk/`**.
 Python 3 and Docker build the image in the sibling `build/` directory.
 Flash and capture run on the host. Prepare **one** setup in the same shell.

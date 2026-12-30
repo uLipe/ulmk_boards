@@ -29,8 +29,8 @@ experimento não valida o cabo, a terminação nem outro nó no barramento exter
 ## Linum: conecte dois controladores
 
 Apesar do nome, [esta demo](../../../witte_linum/components/board_can_loopback/src/root_thread.c)
-passa `0` nas flags dos dois controladores. O [driver](../../../witte_linum/drivers/can/src/server.c)
-só ativa o loopback interno com `CAN_FLAG_LOOPBACK`. Ligue FDCAN1 e FDCAN2
+usa dois controladores: `/dev/can0` transmite e `/dev/can1` recebe.
+O [DTS](../../../witte_linum/dts/board.dts) seleciona a via externa. Ligue FDCAN1 e FDCAN2
 por um barramento de bancada a 500 kbit/s, com terminação adequada e isolado
 de equipamentos em operação. Espere `tx id=123` seguido de `rx id=123`.
 
@@ -50,25 +50,29 @@ build_demo board_qspi_jedec && "$CAP" "$ELF" 'QSPI: PASS' 5
 1. Parta do componente `board_blinky` da placa. Mantenha um único registro
    `ROOT_THREAD` como [este](../../../tc275_lite/components/board_can_loopback/CMakeLists.txt).
    Habilitar as duas demos daria à imagem dois pontos de entrada.
-2. Em `ulmk_root_thread`, chame `board_services_init(info)` uma vez e
-   inicialize ali o controlador adicional. Use o `can.h` **da placa**:
-   [TC275](../../../tc275_lite/drivers/can/include/can.h) ou
-   [Linum](../../../witte_linum/drivers/can/include/can.h). Verifique se
-   o retorno é `ULMK_TID_INVALID` antes de chamar o driver.
-3. Envie, confira o retorno, receba e compare os dados. Informe erros via
+2. Adicione `REQUIRES ulmk_userspace_drivers` e defina o perfil da imagem.
+   No TC275, `set_property(GLOBAL PROPERTY ULMK_DEVICES_board_can_loopback can0)`
+   seleciona `can0` em `/ulmk-devices` no [DTS](../../../tc275_lite/dts/board.dts).
+   Substitua `board_can_loopback` pelo nome do seu componente.
+3. Confira `ulmk_device_manager_init(info)` uma vez em `ulmk_root_thread`.
+   Cada cliente abre seu próprio `ulmk_dev_t` com `ulmk_device_open("/dev/can0", &dev)`.
+   Para PURE, a busca usa o registro estático sem IPC. Verifique `ULMK_OK`
+   antes de usar `<ulmk/can.h>` para chamar o servidor diretamente.
+4. Envie, confira o retorno, receba e compare os dados. Informe erros via
    `board_console_*`. Use `board_timer_sleep_us()` entre as iterações.
    Se a recepção bloquear, a espera da próxima iteração ainda nem começou.
 
 ## Leve o cliente a outra placa
 
-Compare os cabeçalhos públicos. O terceiro argumento de `can_init` escolhe
-loopback no TC275, mas é uma máscara de flags na Linum. Não copie o formato
-privado da mensagem para a aplicação. Para substituir os antigos caminhos
-de dispositivo do TC275, consulte as [demos nativas](../../../tc275_lite/components/README.pt-BR.md).
+Compare os perfis. Ambas as placas usam `compatible = "ulmk,can"`, mas o
+[perfil da Linum](../../../witte_linum/components/board_can_loopback/CMakeLists.txt)
+seleciona `can0 can1` em vez da instância única da
+[demo do TC275](../../../tc275_lite/components/README.pt-BR.md). Deixe a
+configuração do controlador no BSP e o formato da mensagem no cliente.
 
 **Só na Linum**, experimente estas aplicações de `ulmk_apps` em imagens
-separadas. A primeira usa o [cliente de tela](../../../witte_linum/drivers/display/include/display.h);
-a segunda só precisa da [cadeia de toque](../../../witte_linum/drivers/touch/include/touch.h).
+separadas. A primeira abre `/dev/screen0`; a segunda só precisa de
+`/dev/input0` e suas dependências.
 
 ```bash
 build_demo display_hello && "$CAP" "$ELF" 'display_hello: PASS' 10

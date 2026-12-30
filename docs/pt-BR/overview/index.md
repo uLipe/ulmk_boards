@@ -18,9 +18,9 @@ o console aceita comandos. O nome escolhe o experimento, não a implementação.
 
 `ulmk` fornece o kernel, a partida da arquitetura e as ferramentas de build.
 `ulmk_boards` fornece o pacote de suporte da placa (BSP) e as demos de
-hardware. Acrescente `ulmk_apps` ao lado deles para aplicações compartilhadas,
-exemplos de FreeRTOS ou testes em silício. Os drivers nativos precisam só do
-kernel e do BSP com suas dependências de build. Cada imagem tem uma única raiz.
+hardware. Acrescente `ulmk_userspace_drivers` para perfis de dispositivos e
+clientes tipados, e `ulmk_apps` para aplicações compartilhadas, exemplos de
+FreeRTOS ou testes em silício. Cada imagem tem uma única raiz.
 
 Após o reset, o código privilegiado prepara a memória e os clocks antes que
 o ambiente C esteja pronto. Compare a [partida do hardware](../../../witte_linum/board_init.c)
@@ -42,10 +42,10 @@ Exemplo de organização. A lista de serviços e as regiões de memória depende
 Um único executável não significa uma única pilha de chamadas. O cliente
 envia uma mensagem à thread servidora que controla o periférico. O kernel
 entrega mensagens e notificações de interrupção; o servidor trata a
-transferência e responde. A raiz escolhe a instância e inicia as
-dependências. A aplicação chama uma função pública como `can_send()`;
-o cliente codifica a mensagem sem acessar registradores. Não há busca
-por nome de dispositivo.
+transferência e responde. O perfil da imagem seleciona dispositivos lógicos
+do DTS. A raiz inicia as dependências e publica o registro. Um cliente PURE
+resolve o nome localmente e envia os pedidos diretamente ao servidor, sem
+acessar registradores.
 
 Comece com um núcleo, uma thread raiz e um sinal visível. Assim você tem
 uma imagem de referência para recuperar a placa se o próximo periférico

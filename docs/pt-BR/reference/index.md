@@ -54,13 +54,15 @@ cuida das próprias compilações.
 
 ## Migre uma configuração existente
 
-- Retire o registro de `board_devices`, as dependências de classes e as threads
-  adaptadoras. Não há opção no BSP para restaurar o acesso por `/dev`. Inicie
-  os servidores necessários na raiz e use os clientes públicos dos drivers.
-  Atualize os nomes de componentes salvos e faça um build limpo. `display_hello`,
+- Substitua os antigos adaptadores de `board_devices` por uma dependência:
+  `REQUIRES ulmk_userspace_drivers`. Mantenha esse repositório ao lado de `ulmk`.
+  O padrão `ULMK_EXTERNAL_COMPONENTS=ulmk_assymetric;ulmk_userspace_drivers`
+  permite a descoberta; a aplicação escolhe o [perfil de dispositivos](../user-guide/index.md).
+  Consumidores nativos como os testes AMP do TC275 mantêm a própria partida.
+- Faça um build limpo. `display_hello`,
   `display_touch`, `lvgl_benchmark` e `silicon_*` vêm de `ulmk_apps`; o LVGL usa
   o submódulo `deps/lvgl` desse repositório.
-- `ulmk_device_manager` e `ulmk_device_classes` continuam independentes.
+- O protocolo genérico opcional atende servidores personalizados.
   `silicon_device_manager` fornece servidores simulados de eco, tela e entrada.
   Mesmo no kit, esse caso testa o protocolo, não os drivers físicos.
 - A ESP32-P4 foi retirada. Para reproduzir o cenário histórico em checkouts

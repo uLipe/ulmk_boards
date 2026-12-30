@@ -96,20 +96,24 @@ not IPC decoding. Do not include another driver's private headers.
 - For manual access, record the operation, context, rejected API, reason,
   alternative and test. Never depend on initialized globals in early boot.
 
-Use the [PWM contract](../../../common/pwm/_hardware.h) as an example. The
+The portable contracts live in `../ulmk_userspace_drivers/classes/`.
+Compare `pwm/_hardware.h` with both backends. The
 [TC275 backend](../../../tc275_lite/drivers/pwm/src/hardware.c) uses a fixed
 clock, defaults to 1 kHz for zero frequency and clamps duty above 1000.
 The [Linum backend](../../../witte_linum/drivers/pwm/src/hardware.c) supports
 a prescaler and rejects those inputs. Test independent channels, rounding
-and 0/100% duty on each. The [I2C contract](../../../common/i2c/_hardware.h)
-uses separate START-to-STOP phases. Test each length limit, NACK,
+and 0/100% duty on each. For I2C see `i2c/_hardware.h`.
+Test each length limit, NACK,
 arbitration loss and recovery. A STOP
 followed by START is not a repeated START. Record hardware results separately:
 kit, build, wiring, marker and recovery procedure. A scanner with no slave
 cannot prove a successful transfer; GPIO needs a button press and external
 CAN needs another node. Linum HIL remains pending without the kit.
 
-### What can be reused today
+### Historical baseline of the native pilots
+
+These observations describe the original BSP pilots, not guarantees of
+the PURE classes. Validate each backend against the current class contract.
 
 | Class | Peripheral | Reuse boundary |
 |---|---|---|
@@ -118,7 +122,7 @@ CAN needs another node. Linum HIL remains pending without the kit.
 | C — similar API | GPIO, CAN and ADC | Linum has no implemented ERU equivalent. MultiCAN TX completion differs from queuing an FDCAN message. A VADC conversion and an ADC DMA transfer have different buffer ownership. |
 | D — specific | GPSR, LTDC, FT5446 | Routing, panel and kit topology stay in the BSP. |
 
-Neither pilot reaches class A (common client, codec and server). Run the
+Neither pilot originally reached class A (common client, codec and server). Run the
 [conformance vectors](../../../tests/portable/Makefile) before promoting a
 controller. Linum only publishes LTDC after SDRAM and PLL3 pass their boot
 checks. The server never maps RCC; loss of the pixel clock does not prevent

@@ -54,12 +54,14 @@ manages its own builds.
 
 ## Migrate an existing build
 
-- Remove `board_devices` registration, class dependencies and adapter threads.
-  There is no BSP switch to restore `/dev` access. Start the required servers
-  from the root and use public driver clients. Update saved component names
-  and rebuild cleanly. `display_hello`, `display_touch`, `lvgl_benchmark`
+- Replace the old `board_devices` adapters with one dependency:
+  `REQUIRES ulmk_userspace_drivers`. Keep that sibling next to `ulmk`.
+  The default `ULMK_EXTERNAL_COMPONENTS=ulmk_assymetric;ulmk_userspace_drivers`
+  permits discovery; the application selects its [device profile](../user-guide/index.md).
+  Native consumers such as the TC275 AMP tests retain their own startup.
+- Rebuild cleanly. `display_hello`, `display_touch`, `lvgl_benchmark`
   and `silicon_*` come from `ulmk_apps`; LVGL uses its `deps/lvgl` submodule.
-- The generic `ulmk_device_manager` and `ulmk_device_classes` remain independent.
+- The optional generic protocol is for custom servers.
   `silicon_device_manager` supplies simulated echo, display and input servers.
   Even on a kit, this case tests the protocol, not physical drivers.
 - ESP32-P4 is retired. For historical reproduction use separate checkouts of

@@ -18,9 +18,9 @@ console commands. The name selects an experiment, not an implementation.
 
 `ulmk` supplies the kernel, architecture startup and build tools.
 `ulmk_boards` supplies the selected board support package (BSP) and
-hardware demos. Add `ulmk_apps` alongside them for shared applications,
-FreeRTOS examples or silicon tests. The native drivers require only the
-kernel and BSP with their build dependencies. Each build selects one root.
+hardware demos. Add `ulmk_userspace_drivers` for device profiles and typed
+clients, and `ulmk_apps` for shared applications, FreeRTOS examples or
+silicon tests. Each build selects one root.
 
 At reset the privileged code has to make memory and clocks usable before
 normal C state exists. Compare [early setup](../../../witte_linum/board_init.c)
@@ -40,10 +40,11 @@ An example layout. The services and memory regions depend on the configuration.
 
 One executable does not mean one call stack. A client sends a message to a
 server thread that owns a controller. The kernel delivers messages and
-interrupt notifications; the server handles the transfer and replies. The root selects the instance and starts
-its dependencies. The application calls a public function such as
-`can_send()`; its client encodes the message without touching registers.
-There is no lookup by device name.
+interrupt notifications; the server handles the transfer and replies.
+The image profile selects logical devices from the DTS. The root starts
+their dependencies and publishes the registry. A PURE client resolves
+a name locally, then sends requests directly to the server without
+touching registers.
 
 Start with one core, one root and a signal you can see. That gives you a
 known image to return to when the next peripheral stays silent.

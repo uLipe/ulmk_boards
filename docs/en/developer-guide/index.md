@@ -14,21 +14,31 @@ synchronous to the application even though an interrupt completes the read.
 ## Start the server before making the call
 
 The [JEDEC root](../../../witte_linum/components/board_qspi_jedec/src/root_thread.c)
-starts board services and checks the TID from `qspi_init(0u)`. The
+calls `ulmk_device_manager_init(info)` for the `qspi0` profile and checks
+`ulmk_device_open("/dev/qspi0", &flash)`. Unlike a PURE device, this
+[custom device](../../../witte_linum/dts/board.dts) handles generic `OPEN`. The
 [server](../../../witte_linum/drivers/qspi/src/server.c) gets only the QSPI
 resource, `ULMK_CAP_MAP_PERIPH` and `ULMK_CAP_IRQ`. The root blocks on a
 startup message. The server maps the controller, requests pads through
 pinmux and binds board IRQ **5** (NVIC source **92**) to bit **0** of a
 notification. See [board_config.h](../../../witte_linum/board_config.h).
 Only after a successful reply is the endpoint published for client calls.
-A retry after hardware preparation failed can reuse the same server context.
+Do not repeat the manager bootstrap after a partial failure.
 
 ## Define the message before touching registers
 
-The [public API](../../../witte_linum/drivers/qspi/include/qspi.h) exposes
-`qspi_cmd_read`. The demo uses `qspi_cmd_read_dbg` for extra diagnostics.
-Both use the same [private label](../../../witte_linum/drivers/qspi/src/qspi_internal.h).
-For this request the wire format is:
+The demo calls `ulmk_ioctl` with [QSPI_IOCTL_JEDEC](../../../witte_linum/drivers/qspi/include/qspi.h).
+The controller server runs `ulmk_dev_serve` itself. Its callback sends
+`0x9F` and reads three bytes. The reply uses four words:
+
+| Word | Meaning |
+|---|---|
+| 0 | Signed operation status |
+| 1 | Three ID bytes, first byte in bits 7:0, valid on success |
+| 2, 3 | Status (`SR`) and control (`CR`) snapshots |
+
+The independent native client uses a different [private label](../../../witte_linum/drivers/qspi/src/qspi_internal.h).
+For a native command read the wire format is:
 
 | Field | Request | Reply |
 |---|---|---|
@@ -76,11 +86,12 @@ splits a 16-byte write into two LOAD messages of 12 and 4 bytes, then
 arms the stream. On TC275, `i2c_writeread` makes two separate IPC calls.
 
 Run the [codec tests](../../../tests/ipc_codecs/Makefile) from the root of
-`ulmk_boards`, with `ulmk` alongside it:
+`ulmk_boards`, with `ulmk` and `ulmk_userspace_drivers` alongside it:
 
 ```bash
 docker run --rm --network none --tmpfs /tmp:exec \
   -v "$PWD:/ulmk_boards:ro" -v "$PWD/../ulmk:/ulmk:ro" \
+  -v "$PWD/../ulmk_userspace_drivers:/ulmk_userspace_drivers:ro" \
   -w /ulmk_boards/tests/ipc_codecs ulipe-microkernel:dev \
   make ULMK=/ulmk BUILD=/tmp/codecs clean gen_config all run
 ```
@@ -97,9 +108,9 @@ below:
   scanner errors and the throttle demo's ADC failure policy.
 - [Linum transfers](../../../tests/linum_transfers/Makefile): DMA, QSPI
   lengths 12/13/16, short FIFO, timeout, abort and recovery.
-- [Portable drivers](../../../tests/portable/Makefile): build the same
-  [PWM](../../../common/pwm/server.c) and [I2C](../../../common/i2c/server.c)
-  servers with each board's controller backends. Both wait for a startup
+- [Portable drivers](../../../tests/portable/Makefile): build the servers
+  in `../ulmk_userspace_drivers/classes/pwm/` and `classes/i2c/`
+  with each board's controller backends. Both wait for a startup
   reply before publishing the endpoint. This does not imply identical wire
   formats or hardware limits. Verify IRQs, cache and timing on the boards.
 

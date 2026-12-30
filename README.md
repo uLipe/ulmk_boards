@@ -13,9 +13,10 @@ let the same microkernel run on two kits.
 | Follow the frame experiment or run on three cores | [Infineon AURIX TC275 Lite Kit](tc275_lite/README.md) |
 | Drive a parallel display and read touch on a single core | [Witte Technology Linum](witte_linum/README.md) |
 
-The root starts the requested services. Applications use native IPC
-clients. See [migration and board history](docs/en/reference/index.md)
-for changes to supported targets and the old device registry.
+Keep `ulmk_userspace_drivers` alongside `ulmk` and `ulmk_boards` for the
+device demos. The root starts the selected services. PURE clients open
+paths locally and call the hardware servers directly over IPC.
+See [migration and board history](docs/en/reference/index.md).
 
 ## Read in order
 
