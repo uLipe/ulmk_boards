@@ -1,338 +1,249 @@
 /* SPDX-License-Identifier: MIT */
-/*
- * asclin server — UART via iLLD inlines; TX/RX wait on SRC IRQ + notif.
- *
- * CLC enabled in board_init.  No TX/RX FIFO busy-wait loops.
- */
-#include <ulmk/microkernel.h>
 #include <stdint.h>
+#include <ulmk/microkernel.h>
+#include <pinmux.h>
 #include "asclin_internal.h"
-#include "board_config.h"
-#include "pinmux_internal.h"
-#include "IfxAsclin_reg.h"
-#include "Asclin/Std/IfxAsclin.h"
+#include "_tc27d.h"
 
 #define ASCLIN_STACK_SIZE	2048u
 #define ASCLIN_NOTIF_TX		0u
 #define ASCLIN_NOTIF_RX		1u
-#define ASCLIN_CLK_SETTLE	100000u
+#define ASCLIN_TX_IRQ		ULMK_BOARD_IRQ_ASCLIN0_TX
+#define ASCLIN_RX_IRQ		ULMK_BOARD_IRQ_ASCLIN0_RX
 
-typedef struct {
+struct asclin_instance {
 	asclin_pins_t pins;
-	uint8_t       tx_alt;
-	uint32_t      baud;
-	uint32_t      fa_hz;
-	ulmk_ep_t     ep;
-	ulmk_notif_t  irq_notif;
-	uint8_t       tx_srpn;
-	uint8_t       rx_srpn;
-	uintptr_t     tx_src;
-	uintptr_t     rx_src;
-} asclin_args_t;
+	uint32_t fa_hz;
+	uint16_t numer;
+	ulmk_ep_t ep;
+	ulmk_notif_t notif;
+	bool tx_bound;
+	bool rx_bound;
+};
 
 ulmk_ep_t g_asclin_eps[ASCLIN_MAX] __attribute__((section(".user_bss")));
-static asclin_args_t g_args[ASCLIN_MAX] __attribute__((section(".user_bss")));
+static struct asclin_instance instances[ASCLIN_MAX] __attribute__((section(".user_bss")));
 
-static void asclin_set_clock(Ifx_ASCLIN *asc, IfxAsclin_ClockSource src)
+static int prepare(struct uart *uart, const struct asclin_instance *a)
 {
-	uint32_t spin = 0u;
-
-	asc->CSR.B.CLKSEL = (uint8_t)src;
-	if (src == IfxAsclin_ClockSource_noClock) {
-		while (IfxAsclin_getClockStatus(asc) != 0u &&
-		       spin++ < ASCLIN_CLK_SETTLE)
-			;
-	} else {
-		while (IfxAsclin_getClockStatus(asc) != 1u &&
-		       spin++ < ASCLIN_CLK_SETTLE)
-			;
-	}
-}
-
-static int pinmux_asclin(const asclin_args_t *a)
-{
-	pinmux_cfg_t cfg;
+	pinmux_cfg_t cfg = {
+		.port = a->pins.tx_port, .pin = a->pins.tx_pin,
+		.dir = PINMUX_DIR_OUT, .alt = ULMK_BOARD_ASCLIN0_TX_ALT
+	};
 	int rc;
 
-	cfg.port  = a->pins.tx_port;
-	cfg.pin   = a->pins.tx_pin;
-	cfg.dir   = PINMUX_DIR_OUT;
-	cfg.pull  = PINMUX_PULL_NONE;
-	cfg.alt   = a->tx_alt;
-	cfg.flags = 0u;
+	rc = uart_map(uart);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
 	rc = pinmux_config(0u, &cfg);
 	if (rc != ULMK_OK) {
 		return rc;
 	}
-
-	cfg.port  = a->pins.rx_port;
-	cfg.pin   = a->pins.rx_pin;
-	cfg.dir   = PINMUX_DIR_IN;
-	cfg.pull  = PINMUX_PULL_UP;
-	cfg.alt   = PINMUX_ALT_GPIO;
-	cfg.flags = 0u;
-	return pinmux_config(0u, &cfg);
+	cfg = (pinmux_cfg_t){
+		.port = a->pins.rx_port, .pin = a->pins.rx_pin,
+		.dir = PINMUX_DIR_IN, .pull = PINMUX_PULL_UP
+	};
+	rc = pinmux_config(0u, &cfg);
+	return rc == ULMK_OK ? uart_configure(uart, a->pins.rx_alti, a->numer) : rc;
 }
 
-static void hw_set_baud(Ifx_ASCLIN *asc, uint32_t baud, uint32_t fa_hz)
+static int wait_fifo(struct uart *uart, ulmk_notif_t notif, bool tx)
 {
-	uint32_t denom = 3072u;
-	uint32_t numer;
-
-	numer = (uint32_t)(((uint64_t)baud * denom * 16u + (fa_hz / 2u)) / fa_hz);
-	if (numer == 0u)
-		numer = 1u;
-	if (numer > 0xFFFu)
-		numer = 0xFFFu;
-	IfxAsclin_setDenominator(asc, (uint16_t)denom);
-	IfxAsclin_setNumerator(asc, (uint16_t)numer);
-}
-
-static void hw_init(Ifx_ASCLIN *asc, const asclin_pins_t *pins,
-		    uint32_t baud, uint32_t fa_hz)
-{
-	asclin_set_clock(asc, IfxAsclin_ClockSource_noClock);
-
-	IfxAsclin_setRxInput(asc, (IfxAsclin_RxInputSelect)(pins->rx_alti & 7u));
-
-	IfxAsclin_setPrescaler(asc, 1u);
-	IfxAsclin_setOversampling(asc, IfxAsclin_OversamplingFactor_16);
-	IfxAsclin_setSamplePointPosition(asc, IfxAsclin_SamplePointPosition_9);
-	IfxAsclin_setSampleMode(asc, IfxAsclin_SamplesPerBit_three);
-
-	IfxAsclin_setFrameMode(asc, IfxAsclin_FrameMode_initialise);
-	IfxAsclin_setStopBit(asc, IfxAsclin_StopBit_1);
-	IfxAsclin_enableParity(asc, FALSE);
-	IfxAsclin_setShiftDirection(asc, IfxAsclin_ShiftDirection_lsbFirst);
-	IfxAsclin_setDataLength(asc, IfxAsclin_DataLength_8);
-
-	hw_set_baud(asc, baud, fa_hz);
-
-	IfxAsclin_setTxFifoInletWidth(asc, IfxAsclin_TxFifoInletWidth_1);
-	IfxAsclin_setRxFifoOutletWidth(asc, IfxAsclin_RxFifoOutletWidth_1);
-	/* TFL when fill ≤15 (space for ≥1 byte); RFL when ≥1 byte. */
-	IfxAsclin_setTxFifoInterruptLevel(asc, IfxAsclin_TxFifoInterruptLevel_15);
-	IfxAsclin_setRxFifoInterruptLevel(asc, IfxAsclin_RxFifoInterruptLevel_1);
-
-	/* Frame mode ASC while clock still off (MODE is clock-gated). */
-	IfxAsclin_setFrameMode(asc, IfxAsclin_FrameMode_asc);
-	asclin_set_clock(asc, IfxAsclin_ClockSource_ascFastClock);
-
-	IfxAsclin_disableAllFlags(asc);
-	IfxAsclin_clearAllFlags(asc);
-
-	/*
-	 * TXFIFOCON/RXFIFOCON: FLUSH is write-only.  Bitfield RMW after a
-	 * non-empty FIFO can drop ENO/ENI — write the whole control word
-	 * after flush.  INW/OUTW must stay 1 (byte); 0 means 0 bytes/access.
-	 */
-	asc->TXFIFOCON.U = 1u; /* FLUSH */
-	asc->TXFIFOCON.U = (15u << 8) | (1u << 6) | (1u << 1);
-	asc->RXFIFOCON.U = 1u; /* FLUSH */
-	asc->RXFIFOCON.U = (1u << 8) | (1u << 6) | (1u << 1);
-}
-
-static int wait_space(asclin_args_t *a, Ifx_ASCLIN *asc)
-{
+	uint8_t irq = tx ? ASCLIN_TX_IRQ : ASCLIN_RX_IRQ;
+	uint32_t mask = 1u << (tx ? ASCLIN_NOTIF_TX : ASCLIN_NOTIF_RX);
 	uint32_t bits;
-	int ret;
+	int ack;
+	int rc;
 
-	if (IfxAsclin_getTxFifoFillLevel(asc) < 16u)
-		return ULMK_OK;
-
-	IfxAsclin_clearTxFifoFillLevelFlag(asc);
-	ulmk_irq_ack(a->tx_srpn);
-	IfxAsclin_enableTxFifoFillLevelFlag(asc, TRUE);
-
-	bits = 0u;
-	ret = ulmk_notif_wait(a->irq_notif, 1u << ASCLIN_NOTIF_TX, &bits);
-
-	IfxAsclin_enableTxFifoFillLevelFlag(asc, FALSE);
-	IfxAsclin_clearTxFifoFillLevelFlag(asc);
-	ulmk_irq_ack(a->tx_srpn);
-	return ret;
+	fifo_clear(uart, tx);
+	/* The fast path may already have consumed a notified transition. */
+	(void)ulmk_notif_poll(notif, mask);
+	rc = ulmk_irq_ack(irq);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	fifo_irq(uart, tx, true);
+	/* A transition before enable needs no IRQ. A stale notification
+	 * alone never authorizes an empty read or a full FIFO write. */
+	if (!fifo_ready(uart, tx)) {
+		rc = ulmk_notif_wait(notif, mask, &bits);
+	}
+	fifo_irq(uart, tx, false);
+	fifo_clear(uart, tx);
+	ack = ulmk_irq_ack(irq);
+	if (rc != ULMK_OK || ack != ULMK_OK) {
+		return rc == ULMK_OK ? ack : rc;
+	}
+	return fifo_ready(uart, tx) ? ULMK_OK : ULMK_ETIMEOUT;
 }
 
-static int hw_tx(asclin_args_t *a, Ifx_ASCLIN *asc, uint8_t byte)
+static int handle(struct uart *uart, const struct asclin_instance *a,
+		  const ulmk_msg_t *msg, uint8_t *byte)
 {
-	int ret;
+	uint32_t arg = asclin_arg(msg);
+	bool tx = msg->label == ASCLIN_MSG_TX_BYTE;
+	uint16_t numer;
+	uint8_t data;
+	int rc;
 
-	ret = wait_space(a, asc);
-	if (ret != ULMK_OK)
-		return ret;
-	IfxAsclin_writeTxData(asc, byte);
-	return ULMK_OK;
-}
-
-static int hw_rx(asclin_args_t *a, Ifx_ASCLIN *asc, uint8_t *out, int blocking)
-{
-	uint32_t bits;
-	int ret;
-
-	if (IfxAsclin_getRxFifoFillLevel(asc) > 0u) {
-		*out = (uint8_t)IfxAsclin_readRxData(asc);
+	if (msg->label == ASCLIN_MSG_SET_BAUD) {
+		numer = baud_numerator(arg, a->fa_hz);
+		if (!numer) {
+			return ULMK_EINVAL;
+		}
+		set_divider(uart, numer);
 		return ULMK_OK;
 	}
-	if (!blocking)
-		return ULMK_ETIMEOUT;
-
-	IfxAsclin_clearRxFifoFillLevelFlag(asc);
-	ulmk_irq_ack(a->rx_srpn);
-	IfxAsclin_enableRxFifoFillLevelFlag(asc, TRUE);
-
-	bits = 0u;
-	ret = ulmk_notif_wait(a->irq_notif, 1u << ASCLIN_NOTIF_RX, &bits);
-
-	IfxAsclin_enableRxFifoFillLevelFlag(asc, FALSE);
-	IfxAsclin_clearRxFifoFillLevelFlag(asc);
-	ulmk_irq_ack(a->rx_srpn);
-
-	if (ret != ULMK_OK)
-		return ret;
-	if (IfxAsclin_getRxFifoFillLevel(asc) == 0u)
-		return ULMK_ETIMEOUT;
-	*out = (uint8_t)IfxAsclin_readRxData(asc);
+	if (tx ? arg > UINT8_MAX : (msg->label != ASCLIN_MSG_RX_BYTE &&
+				    msg->label != ASCLIN_MSG_RX_BYTE_NB)) {
+		return ULMK_EINVAL;
+	}
+	if (!fifo_ready(uart, tx)) {
+		if (msg->label == ASCLIN_MSG_RX_BYTE_NB) {
+			return ULMK_ETIMEOUT;
+		}
+		rc = wait_fifo(uart, a->notif, tx);
+		if (rc != ULMK_OK) {
+			return rc;
+		}
+	}
+	data = (uint8_t)arg;
+	transfer_byte(uart, tx, &data);
+	if (!tx) {
+		*byte = data;
+	}
 	return ULMK_OK;
 }
 
 static void asclin_server(void *arg)
 {
-	asclin_args_t *a = (asclin_args_t *)arg;
-	Ifx_ASCLIN *asc;
-	int rc;
+	const struct asclin_instance *a = arg;
+	struct uart uart;
 	ulmk_msg_t msg;
 	ulmk_msg_t reply;
 	ulmk_tid_t sender;
-	uint8_t b;
+	uint8_t byte;
+	int status;
+	int rc;
 
-	asc = ulmk_mem_map((void *)(uintptr_t)ULMK_DT_ASCLIN0_BASE,
-			   ULMK_DT_ASCLIN0_SIZE, ULMK_PERM_READ | ULMK_PERM_WRITE,
-			   ULMK_MMAP_PERIPH);
-	rc = asc ? pinmux_asclin(a) : ULMK_EPERM;
-	if (rc == ULMK_OK) {
-		hw_init(asc, &a->pins, a->baud, a->fa_hz);
-	}
-
+	status = prepare(&uart, a);
 	for (;;) {
-		if (ulmk_ep_recv(a->ep, &msg, &sender) != ULMK_OK)
-			continue;
-		reply.label = 0u;
-		reply.words[0] = (uint32_t)ULMK_EINVAL;
-		reply.words[1] = 0u;
-		if (rc != ULMK_OK) {
-			reply.words[0] = (uint32_t)rc;
-			ulmk_ep_reply(sender, &reply);
+		if (ulmk_ep_recv(a->ep, &msg, &sender) != ULMK_OK) {
 			continue;
 		}
-		b = 0u;
-		switch (msg.label) {
-		case ASCLIN_MSG_TX_BYTE:
-			reply.words[0] = (uint32_t)hw_tx(a, asc,
-						(uint8_t)msg.words[0]);
-			break;
-		case ASCLIN_MSG_RX_BYTE:
-			reply.words[0] = (uint32_t)hw_rx(a, asc, &b, 1);
-			reply.words[1] = b;
-			break;
-		case ASCLIN_MSG_RX_BYTE_NB:
-			reply.words[0] = (uint32_t)hw_rx(a, asc, &b, 0);
-			reply.words[1] = b;
-			break;
-		case ASCLIN_MSG_SET_BAUD:
-			hw_set_baud(asc, msg.words[0], a->fa_hz);
-			a->baud = msg.words[0];
-			reply.words[0] = (uint32_t)ULMK_OK;
-			break;
-		default:
-			break;
+		byte = 0;
+		rc = status;
+		if (status == ULMK_OK && msg.label != ASCLIN_MSG_READY) {
+			rc = handle(&uart, a, &msg, &byte);
 		}
-		ulmk_ep_reply(sender, &reply);
+		reply = asclin_reply(rc, byte);
+		if (ulmk_ep_reply(sender, &reply) != ULMK_OK) {
+			continue;
+		}
 	}
+}
+
+/* bind_hw has boot lifetime. Retain each successful binding and its
+ * notification across retries; detach is only for attached callbacks. */
+static int start_irqs(struct asclin_instance *a)
+{
+	int rc;
+
+	if (!a->tx_bound) {
+		a->notif = ulmk_notif_create();
+		if (a->notif == ULMK_NOTIF_INVALID) {
+			return ULMK_ENOMEM;
+		}
+		rc = ulmk_irq_bind_hw(ASCLIN_TX_IRQ, a->notif, ASCLIN_NOTIF_TX,
+				      ULMK_BOARD_SRC_ASCLIN0_TX);
+		if (rc != ULMK_OK) {
+			ulmk_notif_destroy(a->notif);
+			return rc;
+		}
+		a->tx_bound = true;
+	}
+	if (!a->rx_bound) {
+		rc = ulmk_irq_bind_hw(ASCLIN_RX_IRQ, a->notif, ASCLIN_NOTIF_RX,
+				      ULMK_BOARD_SRC_ASCLIN0_RX);
+		if (rc != ULMK_OK) {
+			return rc;
+		}
+		a->rx_bound = true;
+	}
+	rc = ulmk_irq_enable(ASCLIN_TX_IRQ);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	rc = ulmk_irq_enable(ASCLIN_RX_IRQ);
+	if (rc != ULMK_OK) {
+		ulmk_irq_disable(ASCLIN_TX_IRQ);
+	}
+	return rc;
+}
+
+static ulmk_tid_t spawn(struct asclin_instance *a)
+{
+	ulmk_thread_attr_t attr = {
+		.name = "asclin", .entry = asclin_server, .arg = a, .priority = 1u,
+		.stack_size = ASCLIN_STACK_SIZE, .privilege = ULMK_PRIV_DRIVER,
+		.caps = ULMK_CAP_MAP_PERIPH | ULMK_CAP_IRQ,
+		.resource_mask = ULMK_BOARD_RESOURCE(ASCLIN0)
+	};
+	ulmk_msg_t ready = asclin_request(ASCLIN_MSG_READY, 0);
+	ulmk_tid_t tid;
+
+	tid = ulmk_thread_create(&attr);
+	if (tid != ULMK_TID_INVALID && (int32_t)tid != ULMK_EPERM) {
+		/* Root blocks here before the tick starts. Only the server
+		 * can confirm its MMIO mapping, pinmux and clock handshake. */
+		if (ulmk_ep_call(a->ep, &ready) == ULMK_OK &&
+		    asclin_result(&ready, NULL) == ULMK_OK) {
+			return tid;
+		}
+		ulmk_thread_kill(tid);
+	}
+	ulmk_irq_disable(ASCLIN_RX_IRQ);
+	ulmk_irq_disable(ASCLIN_TX_IRQ);
+	return ULMK_TID_INVALID;
 }
 
 ulmk_tid_t asclin_init(uint8_t n, const asclin_pins_t *pins,
 		       uint32_t baud, uint32_t fa_hz)
 {
-	ulmk_thread_attr_t attr = {0};
-	ulmk_ep_t ep;
+	const asclin_pins_t def = {
+		.tx_port = ULMK_BOARD_ASCLIN0_TX_PORT, .tx_pin = ULMK_BOARD_ASCLIN0_TX_PIN,
+		.rx_port = ULMK_BOARD_ASCLIN0_RX_PORT, .rx_pin = ULMK_BOARD_ASCLIN0_RX_PIN,
+		.rx_alti = ULMK_BOARD_ASCLIN0_RX_ALTI
+	};
+	struct asclin_instance *a;
 	ulmk_tid_t tid;
-	ulmk_notif_t notif;
-	asclin_pins_t def;
-	int ret;
 
-	if (n >= ASCLIN_MAX)
+	if (n != 0u || g_asclin_eps[n] != ULMK_EP_INVALID) {
 		return ULMK_TID_INVALID;
-	if (g_asclin_eps[n] != ULMK_EP_INVALID)
+	}
+	a = &instances[n];
+	a->pins = pins ? *pins : def;
+	a->fa_hz = fa_hz;
+	a->numer = baud_numerator(baud, fa_hz);
+	if (!a->numer || a->pins.rx_alti > 7u || a->pins.rx_pin >= 16u ||
+	    a->pins.tx_pin >= 16u || (a->pins.tx_port == a->pins.rx_port &&
+				      a->pins.tx_pin == a->pins.rx_pin)) {
 		return ULMK_TID_INVALID;
-	/* IRQ wiring is currently defined for ASCLIN0 (Lite Kit console). */
-	if (n != 0u)
-		return ULMK_TID_INVALID;
-
+	}
 	/* Console-only boots do not go through board_services_init(). */
-	if (g_pinmux_eps[0] == ULMK_EP_INVALID &&
-	    pinmux_init(0u) == ULMK_TID_INVALID) {
+	if (!pinmux_started(0u) && pinmux_init(0u) == ULMK_TID_INVALID) {
 		return ULMK_TID_INVALID;
 	}
-
-	if (!pins) {
-		def.tx_port = ULMK_BOARD_ASCLIN0_TX_PORT;
-		def.tx_pin  = ULMK_BOARD_ASCLIN0_TX_PIN;
-		def.rx_port = ULMK_BOARD_ASCLIN0_RX_PORT;
-		def.rx_pin  = ULMK_BOARD_ASCLIN0_RX_PIN;
-		def.rx_alti = ULMK_BOARD_ASCLIN0_RX_ALTI;
-		pins = &def;
-	}
-
-	ep = ulmk_ep_create();
-	if (ep == ULMK_EP_INVALID)
-		return ULMK_TID_INVALID;
-
-	notif = ulmk_notif_create();
-	if (notif == ULMK_NOTIF_INVALID) {
-		ulmk_ep_destroy(ep);
+	a->ep = ulmk_ep_create();
+	if (a->ep == ULMK_EP_INVALID) {
 		return ULMK_TID_INVALID;
 	}
-
-	g_args[n].pins = *pins;
-	g_args[n].tx_alt = ULMK_BOARD_ASCLIN0_TX_ALT;
-	g_args[n].baud = baud;
-	g_args[n].fa_hz = fa_hz;
-	g_args[n].ep = ep;
-	g_args[n].irq_notif = notif;
-	g_args[n].tx_srpn = ULMK_BOARD_IRQ_ASCLIN0_TX;
-	g_args[n].rx_srpn = ULMK_BOARD_IRQ_ASCLIN0_RX;
-	g_args[n].tx_src = (uintptr_t)ULMK_BOARD_SRC_ASCLIN0_TX;
-	g_args[n].rx_src = (uintptr_t)ULMK_BOARD_SRC_ASCLIN0_RX;
-
-	ret = ulmk_irq_bind_hw(g_args[n].tx_srpn, notif, ASCLIN_NOTIF_TX,
-			       g_args[n].tx_src);
-	if (ret != ULMK_OK)
-		return ULMK_TID_INVALID;
-	ret = ulmk_irq_bind_hw(g_args[n].rx_srpn, notif, ASCLIN_NOTIF_RX,
-			       g_args[n].rx_src);
-	if (ret != ULMK_OK)
-		return ULMK_TID_INVALID;
-	ret = ulmk_irq_enable(g_args[n].tx_srpn);
-	if (ret != ULMK_OK)
-		return ULMK_TID_INVALID;
-	ret = ulmk_irq_enable(g_args[n].rx_srpn);
-	if (ret != ULMK_OK)
-		return ULMK_TID_INVALID;
-
-	attr.name       = "asclin";
-	attr.entry      = asclin_server;
-	attr.arg        = &g_args[n];
-	attr.priority   = 1u;
-	attr.stack_size = ASCLIN_STACK_SIZE;
-	attr.privilege  = ULMK_PRIV_DRIVER;
-	attr.caps = ULMK_CAP_MAP_PERIPH | ULMK_CAP_IRQ;
-	attr.resource_mask = ULMK_BOARD_RESOURCE(ASCLIN0);
-
-	tid = ulmk_thread_create(&attr);
+	tid = start_irqs(a) == ULMK_OK ? spawn(a) : ULMK_TID_INVALID;
 	if (tid == ULMK_TID_INVALID) {
-		ulmk_ep_destroy(ep);
+		ulmk_ep_destroy(a->ep);
 		return ULMK_TID_INVALID;
 	}
-	g_asclin_eps[n] = ep;
+	g_asclin_eps[n] = a->ep;
 	return tid;
 }

@@ -31,8 +31,13 @@ typedef struct {
  * @p n is the pinmux controller instance (Lite Kit: 0 only).
  */
 ulmk_tid_t pinmux_init(uint8_t n);
+bool pinmux_started(uint8_t n);
 
-/* Apply pad mode (IPC). Apps may call this; peripheral drivers also do. */
+/* Inputs: GPIO, no flags. Outputs: GPIO or ALT1..7, no pull. */
 int pinmux_config(uint8_t n, const pinmux_cfg_t *cfg);
+
+/* Digital I/O via instance zero. Pin encoding: (port << 8) | pin. */
+int pinmux_set(uint16_t pin, int value);
+int pinmux_get(uint16_t pin, int *value);
 
 #endif /* PINMUX_H */

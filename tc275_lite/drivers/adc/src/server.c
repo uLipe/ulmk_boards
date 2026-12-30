@@ -1,201 +1,163 @@
 /* SPDX-License-Identifier: MIT */
-/*
- * adc server — VADC queued conversion, IRQ + notif (no RES.VF busy-wait).
- *
- * Arm queue → TREV → ulmk_notif_wait(G0 SR0) → read RESULT / ack.
- * AN0 on the Lite Kit is group 0 / channel 0 (VAREF = 3.3 V).
- */
-#include <ulmk/microkernel.h>
 #include <stdint.h>
+#include <ulmk/microkernel.h>
 #include "adc_internal.h"
-#include "board_config.h"
-#include "IfxVadc_reg.h"
-#include "Vadc/Std/IfxVadc.h"
+#include "_tc27d.h"
 
 #define ADC_STACK		1536u
-#define ADC_MAX_GROUPS		8u
 #define ADC_NOTIF_BIT		0u
 #define ADC_SRPN		ULMK_BOARD_IRQ_VADC_G0
 #define ADC_SRC			ULMK_BOARD_SRC_VADC_G0_SR0
+#define ADC_TIMEOUT_MS		10u
+
+struct adc_instance {
+	ulmk_ep_t ep;
+	ulmk_notif_t notif;
+};
+
+struct adc_state {
+	ulmk_notif_t notif;
+	struct converter adc;
+	bool ready;
+	bool pending;
+};
 
 ulmk_ep_t g_adc_ep __attribute__((section(".user_bss")));
-static ulmk_notif_t g_irq_notif __attribute__((section(".user_bss")));
-static uint8_t g_group __attribute__((section(".user_bss")));
-static uint8_t g_channel __attribute__((section(".user_bss")));
-static uint8_t g_group_ready[ADC_MAX_GROUPS]
-	__attribute__((section(".user_bss")));
+static struct adc_instance instance __attribute__((section(".user_bss")));
 
-static void group_hw_init(Ifx_VADC_G *g)
+static int finish(struct adc_state *a, uint16_t *sample)
 {
-	g->ARBCFG.B.ANONC = IfxVadc_AnalogConverterMode_normalOperation;
-	g->ARBPR.B.PRIO0  = 1u;
-	g->ARBPR.B.CSM0   = 0u;
-	g->ARBPR.B.ASEN0  = 1u;
-
-	g->ICLASS[0].B.CMS  = IfxVadc_ChannelResolution_12bit;
-	g->ICLASS[0].B.STCS = 5u;
-
-	IfxVadc_setQueueSlotGatingConfig(
-		g, IfxVadc_GatingSource_0, IfxVadc_GatingMode_always);
-	IfxVadc_disableQueueSlotExternalTrigger(g);
-}
-
-static void channel_hw_init(Ifx_VADC_G *g, uint8_t ch)
-{
-	IfxVadc_ChannelId cid = (IfxVadc_ChannelId)ch;
-	IfxVadc_ChannelResult rreg = (IfxVadc_ChannelResult)ch;
-
-	IfxVadc_setGroupPriorityChannel(g, cid);
-	IfxVadc_setChannelInputClass(g, cid, IfxVadc_InputClasses_group0);
-	IfxVadc_storeGroupResult(g, cid, rreg);
-	IfxVadc_setResultNodeEventPointer0(g, IfxVadc_SrcNr_group0, rreg);
-	IfxVadc_enableServiceRequest(g, rreg);
-}
-
-static int convert_once(Ifx_VADC_G *g, uint8_t ch, uint16_t *out)
-{
-	Ifx_VADC_RES res;
 	uint32_t bits;
-	int ret;
+	bool valid;
+	int rc;
 
-	/* Drop stale result / SRC before arming. */
-	g->REFCLR.U = (1u << ch);
-	ulmk_irq_ack(ADC_SRPN);
+	rc = ulmk_notif_wait_timeout(a->notif, 1u << ADC_NOTIF_BIT, &bits, ADC_TIMEOUT_MS);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	valid = conversion_result(&a->adc, sample);
+	a->pending = !valid;
+	rc = ulmk_irq_ack(ADC_SRPN);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	return valid ? ULMK_OK : ULMK_ETIMEOUT;
+}
 
-	IfxVadc_clearQueue(g, TRUE);
-	IfxVadc_addToQueue(g, (IfxVadc_ChannelId)ch, 0u);
-	IfxVadc_startQueue(g);
+static int convert_once(struct adc_state *a, uint16_t *sample)
+{
+	uint16_t discard;
+	int rc;
 
-	bits = 0u;
-	ret = ulmk_notif_wait(g_irq_notif, 1u << ADC_NOTIF_BIT, &bits);
-	if (ret != ULMK_OK)
-		return ret;
+	/* A timeout cannot cancel a conversion already in the arbiter.
+	 * Consume its late result before issuing another trigger. */
+	if (a->pending) {
+		rc = finish(a, &discard);
+		if (rc != ULMK_OK) {
+			return rc;
+		}
+	}
+	result_clear(&a->adc);
+	rc = ulmk_irq_ack(ADC_SRPN);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	a->pending = true;
+	conversion_start(&a->adc);
+	return finish(a, sample);
+}
 
-	res = IfxVadc_getResult(g, ch);
-	g->REFCLR.U = (1u << ch);
-	ulmk_irq_ack(ADC_SRPN);
+static int handle(struct adc_state *a, const ulmk_msg_t *msg, uint16_t *sample)
+{
+	int rc;
 
-	if (!res.B.VF)
-		return ULMK_ETIMEOUT;
-	*out = (uint16_t)res.B.RESULT;
-	return ULMK_OK;
+	if (!adc_valid(msg)) {
+		return ULMK_EINVAL;
+	}
+	if (!a->ready) {
+		rc = converter_init(&a->adc);
+		if (rc != ULMK_OK) {
+			return rc;
+		}
+		a->ready = true;
+	}
+	return msg->label == ADC_MSG_CONFIG ? ULMK_OK : convert_once(a, sample);
 }
 
 static void adc_server(void *arg)
 {
-	Ifx_VADC *vadc;
-	Ifx_VADC_G *g;
+	const struct adc_instance *a = arg;
+	struct adc_state state = { .notif = a->notif };
 	ulmk_msg_t msg;
 	ulmk_msg_t reply;
 	ulmk_tid_t sender;
-	uint8_t group;
-	uint8_t channel;
-	uint16_t raw;
+	uint16_t sample;
 	int rc;
 
-	(void)arg;
-	/*
-	 * Recv before MMIO map — same rationale as pwm_server (DM peer
-	 * starvation if map fails and spins).
-	 */
-	vadc = NULL;
 	for (;;) {
-		if (ulmk_ep_recv(g_adc_ep, &msg, &sender) != ULMK_OK)
+		if (ulmk_ep_recv(a->ep, &msg, &sender) != ULMK_OK) {
 			continue;
-		reply.label = 0u;
-		reply.words[0] = (uint32_t)ULMK_OK;
-		reply.words[1] = 0u;
-		if (!vadc) {
-			vadc = ulmk_mem_map((void *)(uintptr_t)ULMK_DT_VADC_BASE,
-					    ULMK_DT_VADC_SIZE,
-					    ULMK_PERM_READ | ULMK_PERM_WRITE,
-					    ULMK_MMAP_PERIPH);
-			if (!vadc) {
-				reply.words[0] = (uint32_t)ULMK_ENOMEM;
-				ulmk_ep_reply(sender, &reply);
-				continue;
-			}
 		}
-
-		if (msg.label == ADC_MSG_CONFIG) {
-			group = (uint8_t)msg.words[0];
-			channel = (uint8_t)msg.words[1];
-			if (group >= ADC_MAX_GROUPS || channel > 15u) {
-				reply.words[0] = (uint32_t)ULMK_EINVAL;
-			} else {
-				g = &vadc->G[group];
-				if (!g_group_ready[group]) {
-					group_hw_init(g);
-					g_group_ready[group] = 1u;
-				}
-				channel_hw_init(g, channel);
-				g_group = group;
-				g_channel = channel;
-			}
-		} else if (msg.label == ADC_MSG_READ) {
-			group = (uint8_t)msg.words[0];
-			channel = (uint8_t)msg.words[1];
-			if (group >= ADC_MAX_GROUPS || channel > 15u) {
-				reply.words[0] = (uint32_t)ULMK_EINVAL;
-			} else {
-				g = &vadc->G[group];
-				if (!g_group_ready[group]) {
-					group_hw_init(g);
-					g_group_ready[group] = 1u;
-					channel_hw_init(g, channel);
-				}
-				rc = convert_once(g, channel, &raw);
-				reply.words[0] = (uint32_t)rc;
-				reply.words[1] = raw;
-			}
-		} else {
-			reply.words[0] = (uint32_t)ULMK_EINVAL;
+		rc = handle(&state, &msg, &sample);
+		reply = adc_reply(rc, rc == ULMK_OK && msg.label == ADC_MSG_READ ? sample : 0u);
+		if (ulmk_ep_reply(sender, &reply) != ULMK_OK) {
+			continue;
 		}
-		ulmk_ep_reply(sender, &reply);
 	}
+}
+
+static int start_irq(struct adc_instance *a)
+{
+	int rc;
+
+	/* bind_hw cannot be detached; retry enable/spawn with the same notif. */
+	if (a->notif == ULMK_NOTIF_INVALID) {
+		a->notif = ulmk_notif_create();
+		if (a->notif == ULMK_NOTIF_INVALID) {
+			return ULMK_ENOMEM;
+		}
+		rc = ulmk_irq_bind_hw(ADC_SRPN, a->notif, ADC_NOTIF_BIT, ADC_SRC);
+		if (rc != ULMK_OK) {
+			ulmk_notif_destroy(a->notif);
+			a->notif = ULMK_NOTIF_INVALID;
+			return rc;
+		}
+	}
+	return ulmk_irq_enable(ADC_SRPN);
 }
 
 ulmk_tid_t adc_init(uint8_t n)
 {
-	ulmk_thread_attr_t attr = {0};
+	ulmk_thread_attr_t attr = {
+		.name = "adc", .entry = adc_server, .arg = &instance,
+		.priority = 3u, .stack_size = ADC_STACK, .privilege = ULMK_PRIV_DRIVER,
+		.caps = ULMK_CAP_MAP_PERIPH | ULMK_CAP_IRQ,
+		.resource_mask = ULMK_BOARD_RESOURCE(VADC)
+	};
+	ulmk_msg_t ready = adc_request(ADC_MSG_CONFIG);
 	ulmk_tid_t tid;
-	int ret;
 
-	if (n != 0u)
-		return ULMK_TID_INVALID;
-	if (g_adc_ep != ULMK_EP_INVALID)
-		return ULMK_TID_INVALID;
-	g_adc_ep = ulmk_ep_create();
-	if (g_adc_ep == ULMK_EP_INVALID)
-		return ULMK_TID_INVALID;
-
-	g_irq_notif = ulmk_notif_create();
-	if (g_irq_notif == ULMK_NOTIF_INVALID) {
-		ulmk_ep_destroy(g_adc_ep);
-		g_adc_ep = ULMK_EP_INVALID;
+	if (n != 0u || g_adc_ep != ULMK_EP_INVALID) {
 		return ULMK_TID_INVALID;
 	}
-
-	ret = ulmk_irq_bind_hw(ADC_SRPN, g_irq_notif, ADC_NOTIF_BIT,
-			       (uintptr_t)ADC_SRC);
-	if (ret != ULMK_OK)
+	instance.ep = ulmk_ep_create();
+	if (instance.ep == ULMK_EP_INVALID) {
 		return ULMK_TID_INVALID;
-	ret = ulmk_irq_enable(ADC_SRPN);
-	if (ret != ULMK_OK)
+	}
+	if (start_irq(&instance) != ULMK_OK) {
+		ulmk_ep_destroy(instance.ep);
 		return ULMK_TID_INVALID;
-
-	attr.name = "adc";
-	attr.entry = adc_server;
-	attr.priority = 3u;
-	attr.stack_size = ADC_STACK;
-	attr.privilege = ULMK_PRIV_DRIVER;
-	attr.caps = ULMK_CAP_MAP_PERIPH | ULMK_CAP_IRQ;
-	attr.resource_mask = ULMK_BOARD_RESOURCE(VADC);
+	}
 	tid = ulmk_thread_create(&attr);
-	if (tid == ULMK_TID_INVALID) {
-		ulmk_ep_destroy(g_adc_ep);
-		g_adc_ep = ULMK_EP_INVALID;
-		return ULMK_TID_INVALID;
+	if (tid != ULMK_TID_INVALID && (int32_t)tid != ULMK_EPERM) {
+		if (ulmk_ep_call(instance.ep, &ready) == ULMK_OK &&
+		    adc_result(&ready, NULL) == ULMK_OK) {
+			g_adc_ep = instance.ep;
+			return tid;
+		}
+		ulmk_thread_kill(tid);
 	}
-	return tid;
+	ulmk_irq_disable(ADC_SRPN);
+	ulmk_ep_destroy(instance.ep);
+	return ULMK_TID_INVALID;
 }

@@ -3,19 +3,20 @@
 #include "pinmux_internal.h"
 #include "board_config.h"
 
-#ifndef ULMK_BOARD_PINMUX_MAX
-#define ULMK_BOARD_PINMUX_MAX	1u
-#endif
+bool pinmux_started(uint8_t n)
+{
+	return n < ULMK_BOARD_PINMUX_MAX && g_pinmux_eps[n] != ULMK_EP_INVALID;
+}
 
-static int pinmux_call(uint8_t n, ulmk_msg_t *msg)
+static int pinmux_call(uint8_t n, ulmk_msg_t *msg, int *value)
 {
 	int rc;
 
-	if (n >= ULMK_BOARD_PINMUX_MAX || g_pinmux_eps[n] == ULMK_EP_INVALID) {
+	if (!pinmux_started(n)) {
 		return ULMK_ESRCH;
 	}
 	rc = ulmk_ep_call(g_pinmux_eps[n], msg);
-	return rc == ULMK_OK ? (int)(int32_t)msg->words[0] : rc;
+	return rc == ULMK_OK ? pinmux_result(msg, value) : rc;
 }
 
 int pinmux_config(uint8_t n, const pinmux_cfg_t *cfg)
@@ -26,32 +27,23 @@ int pinmux_config(uint8_t n, const pinmux_cfg_t *cfg)
 		return ULMK_EINVAL;
 	}
 
-	msg.label    = PINMUX_MSG_CONFIG;
-	msg.words[0] = ((uint32_t)cfg->port << 8) | cfg->pin;
-	msg.words[1] = cfg->dir;
-	msg.words[2] = cfg->pull;
-	msg.words[3] = cfg->alt | ((uint32_t)cfg->flags << 8);
-	return pinmux_call(n, &msg);
+	msg = pinmux_request(cfg);
+	return pinmux_call(n, &msg, NULL);
 }
 
 int pinmux_set(uint16_t pin, int value)
 {
-	ulmk_msg_t msg = { .label = PINMUX_MSG_SET, .words = { pin, !!value } };
+	ulmk_msg_t msg = pinmux_digital(PINMUX_MSG_SET, pin, value);
 
-	return pinmux_call(0u, &msg);
+	return pinmux_call(0u, &msg, NULL);
 }
 
 int pinmux_get(uint16_t pin, int *value)
 {
-	ulmk_msg_t msg = { .label = PINMUX_MSG_GET, .words = { pin } };
-	int rc;
+	ulmk_msg_t msg = pinmux_digital(PINMUX_MSG_GET, pin, 0);
 
 	if (!value) {
 		return ULMK_EINVAL;
 	}
-	rc = pinmux_call(0u, &msg);
-	if (rc == ULMK_OK) {
-		*value = (int)msg.words[1];
-	}
-	return rc;
+	return pinmux_call(0u, &msg, value);
 }
