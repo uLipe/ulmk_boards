@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "_gpsr.h"
+#include <gpsr/_protocol.h>
 #include <gpsr_route.h>
 
 #ifdef ULMK_TRICORE_BOOT_CPU
