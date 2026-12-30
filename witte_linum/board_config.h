@@ -12,12 +12,13 @@
 
 #include <ulmk/resources.h>
 
+#define ULMK_BOARD_RESOURCE(name)	(UINT64_C(1) << ULMK_RESOURCE_ID_##name)
+
 #ifndef ULMK_ARCH_NUM_CPU
 #define ULMK_ARCH_NUM_CPU		1
 #endif
 
-/* ARMv7-M (PMSAv7 MPU).  H753 exposes 16 regions — need headroom for
- * root-thread PERIPH maps (timer/GPIO) plus ULMK_MMAP_SHARED (SDRAM). */
+/* H753 exposes 16 MPU regions. GPIO maps belong to the respective servers. */
 #define ULMK_ARCH_ARMV8M		0
 #ifndef ULMK_ARCH_MPU_REGIONS
 #define ULMK_ARCH_MPU_REGIONS		16
@@ -160,8 +161,6 @@
 /* ── DMA1 + DMAMUX (owned by drivers/dma; slots 0..2) ───────────────── */
 #define ULMK_BOARD_DMA1_BASE		ULMK_DT_DMA1_BASE
 #define ULMK_BOARD_DMA1_MAP_SIZE	ULMK_DT_DMA1_SIZE
-#define ULMK_BOARD_DMA1_FULL_MAP_SIZE	\
-	(ULMK_DT_DMAMUX1_BASE + ULMK_DT_DMAMUX1_SIZE - ULMK_DT_DMA1_BASE)
 #define ULMK_BOARD_DMA_MAX_SLOTS	3u
 #define ULMK_BOARD_DMA_SLOT_ADC		0u
 #define ULMK_BOARD_DMA_SLOT_I2C_TX	1u

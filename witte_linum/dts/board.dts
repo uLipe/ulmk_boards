@@ -64,7 +64,12 @@
 
 &dtcm { ulmk,name = "DTCM"; ulmk,id = <2>; ulmk,kind = "tcm"; };
 &usart1 { ulmk,name = "USART1"; ulmk,id = <3>; ulmk,kind = "mmio"; };
-&ltdc { ulmk,name = "LTDC"; ulmk,id = <4>; ulmk,kind = "mmio"; };
+&ltdc {
+	ulmk,name = "LTDC";
+	ulmk,id = <4>;
+	ulmk,kind = "mmio";
+	ulmk,requires-probe;
+};
 &i2c3 { ulmk,name = "I2C3"; ulmk,id = <5>; ulmk,kind = "mmio"; };
 &adc1 {
 	status = "okay";
@@ -80,7 +85,13 @@
 };
 &timers4 { ulmk,name = "TIM4"; ulmk,id = <8>; ulmk,kind = "mmio"; };
 &timers12 { ulmk,name = "TIM12"; ulmk,id = <9>; ulmk,kind = "mmio"; };
-&pinctrl { ulmk,name = "GPIO"; ulmk,id = <10>; ulmk,kind = "mmio"; };
+/* The upstream aperture stops at GPIOI; LTDC also uses GPIOJ and GPIOK. */
+&pinctrl {
+	reg = <0x58020000 0x2c00>;
+	ulmk,name = "GPIO";
+	ulmk,id = <10>;
+	ulmk,kind = "mmio";
+};
 &rcc { ulmk,name = "RCC"; ulmk,id = <11>; ulmk,kind = "mmio"; };
 &exti { ulmk,name = "EXTI"; ulmk,id = <12>; ulmk,kind = "mmio"; };
 &dma1 { ulmk,name = "DMA1"; ulmk,id = <13>; ulmk,kind = "mmio"; };

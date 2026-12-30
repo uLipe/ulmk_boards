@@ -2,7 +2,8 @@
 /*
  * board_init.c — STM32H753 clock / early console / FMC SDRAM (kernel, pre-.data).
  *
- * Constraints: no .data/.bss globals, no ulmk_* API, must return.
+ * No .data/.bss globals or kernel calls. SYSCLK failure is fatal: the
+ * scheduler and every baud calculation require the configured clock.
  * Uses STM32 LL header inlines only (no HAL).  FMC SDRAM programmed via
  * CMSIS register defs (ll_fmc.h pulls HAL).
  *
@@ -10,9 +11,8 @@
  *   HSE 25 MHz, PLL1 M=5 N=192 P=2 → SYSCLK 480 MHz
  *   HPRE=/2 → AHB 240 MHz; APB2=/2 → USART1 120 MHz
  *
- * SDRAM (Zephyr linum_dev bank@0): NC_8 NR_12 MWID_16 NB_4 CAS_2
- * SDCLK_PERIOD_3 RBURST RPIPE_0; timing <2 6 4 6 2 2 2>; MR 0x220;
- * refresh 1562; power-up 100 us; 8 auto-refresh.
+ * SDRAM (board profile, not Zephyr defaults): NC_8 NR_12 MWID_16 NB_4
+ * CAS_3 SDCLK_PERIOD_2 RBURST RPIPE_0; timing <2 6 4 6 2 2 2>.
  */
 
 #include <ulmk/board.h>
@@ -21,6 +21,34 @@
 
 #define SDRAM_MARK_OK	0x53444F4Bu	/* SDOK */
 #define SDRAM_MARK_FAIL	0x53444641u	/* SDFA */
+
+/* Reserved AXI words: [0] SDRAM probe, [1] fatal clock stage for J-Link. */
+_Static_assert(ULMK_DT_SDRAM_MARK_SIZE >= 2u * sizeof(uint32_t),
+	       "boot status must fit the DTS reservation");
+_Static_assert(HSE_VALUE == ULMK_BOARD_FOSC_HZ &&
+	       (HSE_VALUE / 5u) * 192u / 2u == ULMK_BOARD_FCPU_HZ,
+	       "PLL1 profile must match the board");
+
+enum clock_fault {
+	CLOCK_OK,
+	CLOCK_SYSCFG,
+	CLOCK_SUPPLY,
+	CLOCK_VOS1,
+	CLOCK_VOS0,
+	CLOCK_FLASH,
+	CLOCK_HSE,
+	CLOCK_PLL1,
+	CLOCK_SWITCH,
+};
+
+#define CLOCK_WAIT(ready, limit, fault) do {		\
+	uint32_t remaining = (limit);			\
+	while (!(ready)) {				\
+		if (--remaining == 0u) {			\
+			return fault;			\
+		}					\
+	}						\
+} while (0)
 
 /* FMC SDRAM bank0 — NuttX linum-stm32h753bi proven values (IS42S16400). */
 #define SDRAM_SDCR0							\
@@ -54,44 +82,36 @@
 
 static void spin_wait(volatile uint32_t n)
 {
-	while (n-- > 0u)
-		;
+	while (n-- > 0u) {
+	}
 }
 
-static void clock_init_480mhz(void)
+static enum clock_fault clock_init_480mhz(void)
 {
-	volatile uint32_t guard;
-
 	LL_APB4_GRP1_EnableClock(LL_APB4_GRP1_PERIPH_SYSCFG);
 	spin_wait(16u);
+	CLOCK_WAIT(LL_APB4_GRP1_IsEnabledClock(LL_APB4_GRP1_PERIPH_SYSCFG),
+		   10000u, CLOCK_SYSCFG);
 
 	LL_PWR_ConfigSupply(LL_PWR_LDO_SUPPLY);
-	guard = 1000000u;
-	while (!LL_PWR_IsActiveFlag_ACTVOS() && guard-- > 0u)
-		;
+	CLOCK_WAIT(LL_PWR_IsActiveFlag_ACTVOS(), 1000000u, CLOCK_SUPPLY);
 
 	/* VOS1 then VOS0 (ODEN) for 480 MHz — RM0433. */
 	LL_PWR_SetRegulVoltageScaling(LL_PWR_REGU_VOLTAGE_SCALE1);
-	guard = 1000000u;
-	while (!LL_PWR_IsActiveFlag_VOS() && guard-- > 0u)
-		;
+	CLOCK_WAIT(LL_PWR_IsActiveFlag_VOS(), 1000000u, CLOCK_VOS1);
 
+	/* LL's VOS0 and VOS1 encodings coincide on H753; ODEN is separate. */
 	SET_BIT(SYSCFG->PWRCR, SYSCFG_PWRCR_ODEN);
 	spin_wait(1000u);
 	LL_PWR_SetRegulVoltageScaling(LL_PWR_REGU_VOLTAGE_SCALE0);
-	guard = 1000000u;
-	while (!LL_PWR_IsActiveFlag_VOS() && guard-- > 0u)
-		;
+	CLOCK_WAIT(LL_PWR_IsActiveFlag_VOS() && (SYSCFG->PWRCR & SYSCFG_PWRCR_ODEN),
+		   1000000u, CLOCK_VOS0);
 
 	LL_FLASH_SetLatency(LL_FLASH_LATENCY_4);
-	guard = 10000u;
-	while (LL_FLASH_GetLatency() != LL_FLASH_LATENCY_4 && guard-- > 0u)
-		;
+	CLOCK_WAIT(LL_FLASH_GetLatency() == LL_FLASH_LATENCY_4, 10000u, CLOCK_FLASH);
 
 	LL_RCC_HSE_Enable();
-	guard = 1000000u;
-	while (!LL_RCC_HSE_IsReady() && guard-- > 0u)
-		;
+	CLOCK_WAIT(LL_RCC_HSE_IsReady(), 1000000u, CLOCK_HSE);
 
 	LL_RCC_PLL_SetSource(LL_RCC_PLLSOURCE_HSE);
 	LL_RCC_PLL1_SetVCOInputRange(LL_RCC_PLLINPUTRANGE_4_8);
@@ -104,9 +124,7 @@ static void clock_init_480mhz(void)
 	LL_RCC_PLL1P_Enable();
 	LL_RCC_PLL1Q_Enable();
 	LL_RCC_PLL1_Enable();
-	guard = 1000000u;
-	while (!LL_RCC_PLL1_IsReady() && guard-- > 0u)
-		;
+	CLOCK_WAIT(LL_RCC_PLL1_IsReady(), 1000000u, CLOCK_PLL1);
 
 	LL_RCC_SetSysPrescaler(LL_RCC_SYSCLK_DIV_1);
 	LL_RCC_SetAHBPrescaler(LL_RCC_AHB_DIV_2);
@@ -116,15 +134,14 @@ static void clock_init_480mhz(void)
 	LL_RCC_SetAPB4Prescaler(LL_RCC_APB4_DIV_2);
 
 	LL_RCC_SetSysClkSource(LL_RCC_SYS_CLKSOURCE_PLL1);
-	guard = 1000000u;
-	while (LL_RCC_GetSysClkSource() != LL_RCC_SYS_CLKSOURCE_STATUS_PLL1 &&
-	       guard-- > 0u)
-		;
-	/* SystemCoreClock lives in .data — updated after relocation. */
+	CLOCK_WAIT(LL_RCC_GetSysClkSource() == LL_RCC_SYS_CLKSOURCE_STATUS_PLL1,
+		   1000000u, CLOCK_SWITCH);
+	return CLOCK_OK;
 }
 
 static void periph_clocks(void)
 {
+	LL_AHB4_GRP1_EnableClock(LL_AHB4_GRP1_PERIPH_GPIOA);
 	LL_AHB4_GRP1_EnableClock(LL_AHB4_GRP1_PERIPH_GPIOB);
 	LL_AHB4_GRP1_EnableClock(LL_AHB4_GRP1_PERIPH_GPIOC);
 	LL_AHB4_GRP1_EnableClock(LL_AHB4_GRP1_PERIPH_GPIOD);
@@ -147,7 +164,6 @@ static void periph_clocks(void)
 	LL_RCC_SetFDCANClockSource(LL_RCC_FDCAN_CLKSOURCE_PLL1Q);
 	/* TIM2 for silicon_irq_stress / silicon_wcet HIL (userspace MMIO). */
 	LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_TIM2);
-	LL_APB3_GRP1_EnableClock(LL_APB3_GRP1_PERIPH_LTDC);
 	LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_I2C3);
 	LL_RCC_SetI2CClockSource(LL_RCC_I2C123_CLKSOURCE_PCLK1);
 	LL_AHB3_GRP1_EnableClock(LL_AHB3_GRP1_PERIPH_QSPI);
@@ -157,8 +173,40 @@ static void periph_clocks(void)
 	 * H753ZI: close PC2/PC3 switches (connect die to PC2_C/PC3_C balls)
 	 * and enable I/O analog switch booster.
 	 */
-	CLEAR_BIT(SYSCFG->PMCR, SYSCFG_PMCR_PC2SO | SYSCFG_PMCR_PC3SO);
-	SET_BIT(SYSCFG->PMCR, SYSCFG_PMCR_BOOSTEN);
+	LL_SYSCFG_CloseAnalogSwitch(LL_SYSCFG_ANALOG_SWITCH_PC2 |
+				    LL_SYSCFG_ANALOG_SWITCH_PC3);
+	LL_SYSCFG_EnableAnalogBooster();
+}
+
+/* Only the BSP writes RCC. A missing pixel clock must not take down SDRAM,
+ * touch or the console. The APB gate is the readiness marker for LTDC.
+ */
+static void pixel_clock_init(void)
+{
+	uint32_t guard = 100000u;
+
+	LL_RCC_PLL3_Disable();
+	while (LL_RCC_PLL3_IsReady()) {
+		if (!--guard) {
+			return;
+		}
+	}
+	LL_RCC_PLL3_SetVCOInputRange(LL_RCC_PLLINPUTRANGE_4_8);
+	LL_RCC_PLL3_SetVCOOutputRange(LL_RCC_PLLVCORANGE_WIDE);
+	LL_RCC_PLL3_SetM(5u);
+	LL_RCC_PLL3_SetN(128u);
+	LL_RCC_PLL3_SetP(4u);
+	LL_RCC_PLL3_SetQ(4u);
+	LL_RCC_PLL3_SetR(25u);
+	LL_RCC_PLL3R_Enable();
+	LL_RCC_PLL3_Enable();
+	while (!LL_RCC_PLL3_IsReady()) {
+		if (!--guard) {
+			LL_RCC_PLL3_Disable();
+			return;
+		}
+	}
+	LL_APB3_GRP1_EnableClock(LL_APB3_GRP1_PERIPH_LTDC);
 }
 
 static void early_usart1(void)
@@ -175,7 +223,10 @@ static void early_usart1(void)
 	LL_GPIO_SetAFPin_8_15(GPIOB, LL_GPIO_PIN_15, LL_GPIO_AF_4);
 
 	LL_USART_Disable(USART1);
-	LL_USART_SetTransferDirection(USART1, LL_USART_DIRECTION_TX_RX);
+	/* LL_USART_SetTransferDirection retries STREX indefinitely. The BSP
+	 * is the only writer before IRQs and the userspace UART server exist.
+	 */
+	SET_BIT(USART1->CR1, LL_USART_DIRECTION_TX_RX);
 	LL_USART_ConfigCharacter(USART1, LL_USART_DATAWIDTH_8B,
 				 LL_USART_PARITY_NONE, LL_USART_STOPBITS_1);
 	LL_USART_SetBaudRate(USART1, ULMK_BOARD_FUART_HZ,
@@ -207,10 +258,11 @@ static void fmc_gpio_af12(GPIO_TypeDef *port, uint32_t pin)
 	LL_GPIO_SetPinSpeed(port, pin, LL_GPIO_SPEED_FREQ_VERY_HIGH);
 	LL_GPIO_SetPinOutputType(port, pin, LL_GPIO_OUTPUT_PUSHPULL);
 	LL_GPIO_SetPinPull(port, pin, LL_GPIO_PULL_NO);
-	if (pin >= LL_GPIO_PIN_8)
+	if (pin >= LL_GPIO_PIN_8) {
 		LL_GPIO_SetAFPin_8_15(port, pin, LL_GPIO_AF_12);
-	else
+	} else {
 		LL_GPIO_SetAFPin_0_7(port, pin, LL_GPIO_AF_12);
+	}
 }
 
 static void fmc_sdram_pinmux(void)
@@ -264,34 +316,42 @@ static void fmc_sdram_pinmux(void)
 	fmc_gpio_af12(GPIOC, LL_GPIO_PIN_0);
 }
 
-static void sdram_wait_ready(void)
+static bool sdram_send_cmd(uint32_t mode, uint32_t nrfs, uint32_t mrd)
 {
-	volatile uint32_t guard = 1000000u;
+	uint32_t remaining = 10000u;
+	uint32_t status;
 
-	/* MODES1 == 0 → normal mode (command complete). */
-	while ((FMC_Bank5_6_R->SDSR & FMC_SDSR_MODES1) != 0u && guard-- > 0u)
-		;
-}
-
-static void sdram_send_cmd(uint32_t mode, uint32_t nrfs, uint32_t mrd)
-{
 	FMC_Bank5_6_R->SDCMR = mode | FMC_SDCMR_CTB1 |
 			       ((nrfs - 1u) << FMC_SDCMR_NRFS_Pos) |
 			       (mrd << FMC_SDCMR_MRD_Pos);
-	sdram_wait_ready();
+	/* H753 has no SDSR.BUSY. Normal mode alone does not prove RAM works. */
+	do {
+		status = FMC_Bank5_6_R->SDSR;
+		if (!(status & FMC_SDSR_MODES1)) {
+			return !(status & FMC_SDSR_RE);
+		}
+	} while (--remaining);
+	return false;
 }
 
-static void fmc_sdram_init(void)
+static bool fmc_sdram_init(void)
 {
 	/*
 	 * ~100 us power-up after clock enable (Zephyr power-up-delay).
 	 * CPU @ 480 MHz; spin_wait is a few cycles/iter — overshoot is fine.
 	 */
 	const uint32_t power_up_spins = 200000u;
+	const uint32_t ports = LL_AHB4_GRP1_PERIPH_GPIOC | LL_AHB4_GRP1_PERIPH_GPIOD |
+			       LL_AHB4_GRP1_PERIPH_GPIOE | LL_AHB4_GRP1_PERIPH_GPIOF |
+			       LL_AHB4_GRP1_PERIPH_GPIOG;
 
+	if (!LL_AHB3_GRP1_IsEnabledClock(LL_AHB3_GRP1_PERIPH_FMC) ||
+	    !LL_AHB4_GRP1_IsEnabledClock(ports)) {
+		return false;
+	}
 	fmc_sdram_pinmux();
 
-	/* FMC kernel clock = HCLK (240 MHz); SDCLK = HCLK/3 ≈ 80 MHz. */
+	/* FMC kernel clock = HCLK (240 MHz); SDCLK = HCLK/2 = 120 MHz. */
 	LL_RCC_SetFMCClockSource(LL_RCC_FMC_CLKSOURCE_HCLK);
 
 	FMC_Bank5_6_R->SDCR[0] = SDRAM_SDCR0;
@@ -300,19 +360,56 @@ static void fmc_sdram_init(void)
 	/* H7: FMCEN in BCR1 enables the controller. */
 	FMC_Bank1_R->BTCR[0] |= FMC_BCR1_FMCEN;
 
-	sdram_send_cmd(SDRAM_CMD_CLK_ENABLE, 1u, 0u);
+	if (!(FMC_Bank1_R->BTCR[0] & FMC_BCR1_FMCEN) ||
+	    !sdram_send_cmd(SDRAM_CMD_CLK_ENABLE, 1u, 0u)) {
+		return false;
+	}
 	spin_wait(power_up_spins);
 
-	sdram_send_cmd(SDRAM_CMD_PALL, 1u, 0u);
-	sdram_send_cmd(SDRAM_CMD_AUTOREFRESH, SDRAM_AUTO_REFRESH_N, 0u);
-	sdram_send_cmd(SDRAM_CMD_LOAD_MODE, 1u, SDRAM_MODE_REGISTER);
+	if (!sdram_send_cmd(SDRAM_CMD_PALL, 1u, 0u) ||
+	    !sdram_send_cmd(SDRAM_CMD_AUTOREFRESH, SDRAM_AUTO_REFRESH_N, 0u) ||
+	    !sdram_send_cmd(SDRAM_CMD_LOAD_MODE, 1u, SDRAM_MODE_REGISTER)) {
+		return false;
+	}
 
 	MODIFY_REG(FMC_Bank5_6_R->SDRTR, FMC_SDRTR_COUNT,
 		   (SDRAM_REFRESH_COUNT << FMC_SDRTR_COUNT_Pos));
+	return READ_BIT(FMC_Bank5_6_R->SDRTR, FMC_SDRTR_COUNT) ==
+	       (SDRAM_REFRESH_COUNT << FMC_SDRTR_COUNT_Pos);
+}
+
+static bool sdram_probe(void)
+{
+	volatile uint32_t *s = (volatile uint32_t *)ULMK_BOARD_SDRAM_BASE;
+	uint32_t v0;
+	uint32_t v1;
+
+	/* Before the arch enables D-cache: force stores to the external bus. */
+	s[0] = 0u;
+	s[1] = 0u;
+	__DSB();
+	if (s[0] || s[1]) {
+		return false;
+	}
+	s[0] = 0xA5A55A5Au;
+	s[1] = 0x5A5AA5A5u;
+	__DSB();
+	v0 = s[0];
+	v1 = s[1];
+	__DSB();
+	return v0 == 0xA5A55A5Au && v1 == 0x5A5AA5A5u;
 }
 
 void ulmk_board_init(void)
 {
+	volatile uint32_t *mark = (volatile uint32_t *)ULMK_DT_SDRAM_MARK_BASE;
+	enum clock_fault fault;
+
+	/* A warm reset can leave a valid marker from the previous boot. */
+	mark[0] = SDRAM_MARK_FAIL;
+	mark[1] = CLOCK_OK;
+	__DSB();
+
 	/*
 	 * Keep SWD alive across WFI (idle).  Without this, J-Link loses the
 	 * core after the first sleep and all mem/reg reads return 0xA05F0001.
@@ -321,40 +418,43 @@ void ulmk_board_init(void)
 	LL_DBGMCU_EnableD1DebugInStopMode();
 	LL_DBGMCU_EnableD1DebugInStandbyMode();
 
-	clock_init_480mhz();
+	fault = clock_init_480mhz();
+	if (fault != CLOCK_OK) {
+		mark[1] = fault;
+		__DSB();
+		for (;;) {
+			__WFI();
+		}
+	}
 	periph_clocks();
-	early_usart1();
-	early_leds();
-	fmc_sdram_init();
-
-	/*
-	 * Privileged SDRAM probe with barriers (store-buffer safe).
-	 * The reserved AXI marker survives BSS clearing and is visible to J-Link.
-	 */
-	{
-		volatile uint32_t *s = (volatile uint32_t *)ULMK_BOARD_SDRAM_BASE;
-		volatile uint32_t *mark = (volatile uint32_t *)ULMK_DT_SDRAM_MARK_BASE;
-		uint32_t v0;
-		uint32_t v1;
-
-		s[0] = 0u;
-		s[1] = 0u;
-		__asm__ volatile("dsb" ::: "memory");
-		s[0] = 0xA5A55A5Au;
-		s[1] = 0x5A5AA5A5u;
-		__asm__ volatile("dsb" ::: "memory");
-		v0 = s[0];
-		v1 = s[1];
-		__asm__ volatile("dsb" ::: "memory");
-		*mark = (v0 == 0xA5A55A5Au && v1 == 0x5A5AA5A5u) ?
-			SDRAM_MARK_OK : SDRAM_MARK_FAIL;
-		(void)*mark;
+	LL_APB3_GRP1_DisableClock(LL_APB3_GRP1_PERIPH_LTDC);
+	if (LL_AHB4_GRP1_IsEnabledClock(LL_AHB4_GRP1_PERIPH_GPIOB) &&
+	    LL_APB2_GRP1_IsEnabledClock(LL_APB2_GRP1_PERIPH_USART1)) {
+		early_usart1();
+	}
+	if (LL_AHB4_GRP1_IsEnabledClock(LL_AHB4_GRP1_PERIPH_GPIOB |
+					 LL_AHB4_GRP1_PERIPH_GPIOG)) {
+		early_leds();
+	}
+	if (fmc_sdram_init() && sdram_probe()) {
+		mark[0] = SDRAM_MARK_OK;
+		__DSB();
+		pixel_clock_init();
 	}
 }
 
 uint64_t ulmk_board_ready_resources(void)
 {
 	const volatile uint32_t *mark = (const volatile uint32_t *)ULMK_DT_SDRAM_MARK_BASE;
+	uint64_t ready;
 
-	return *mark == SDRAM_MARK_OK ? UINT64_C(1) << ULMK_RESOURCE_ID_SDRAM : 0u;
+	if (*mark != SDRAM_MARK_OK) {
+		return 0u;
+	}
+	ready = ULMK_BOARD_RESOURCE(SDRAM);
+	if (LL_APB3_GRP1_IsEnabledClock(LL_APB3_GRP1_PERIPH_LTDC) &&
+	    LL_RCC_PLL3_IsReady()) {
+		ready |= ULMK_BOARD_RESOURCE(LTDC);
+	}
+	return ready;
 }

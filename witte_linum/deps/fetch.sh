@@ -6,11 +6,14 @@ cd "$ROOT"
 
 clone_tag() {
 	local url="$1" dir="$2" tag="$3"
-	if [[ -d "$dir/.git" ]]; then
-		echo "ok: $dir"
+	if [[ -e "$dir/.git" ]]; then
+		if [[ "$(git -C "$dir" rev-parse HEAD)" != "$(git -C "$dir" rev-parse "refs/tags/$tag^{commit}")" ]]; then
+			echo "expected $dir at $tag; existing checkout left untouched" >&2
+			return 1
+		fi
+		echo "ok: $dir $tag"
 		return 0
 	fi
-	rm -rf "$dir"
 	git clone --depth 1 --branch "$tag" "$url" "$dir"
 }
 
@@ -21,9 +24,6 @@ clone_tag https://github.com/STMicroelectronics/cmsis_core.git \
 clone_tag https://github.com/STMicroelectronics/stm32h7xx_hal_driver.git \
 	stm32h7xx_hal_driver v1.11.6
 
-if [[ ! -d rtt/.git ]]; then
-	rm -rf rtt
-	git clone --depth 1 https://github.com/SEGGERMicro/RTT.git rtt
-fi
+clone_tag https://github.com/SEGGERMicro/RTT.git rtt V8.58.0
 
 echo "deps ready under $ROOT"
