@@ -332,11 +332,15 @@ ulmk_tid_t board_console_start(const ulmk_boot_info_t *info)
 
 	(void)info;
 
+	if (g_ep != ULMK_EP_INVALID) {
+		return ULMK_TID_INVALID;
+	}
 	board_rtt_init();
 
 	g_ep = ulmk_ep_create();
-	if (g_ep == ULMK_EP_INVALID)
+	if (g_ep == ULMK_EP_INVALID) {
 		return ULMK_TID_INVALID;
+	}
 
 	attr.name       = "console";
 	attr.entry      = console_server;
@@ -345,7 +349,10 @@ ulmk_tid_t board_console_start(const ulmk_boot_info_t *info)
 	attr.privilege  = ULMK_PRIV_DRIVER;
 
 	tid = ulmk_thread_create(&attr);
-	if (tid == ULMK_TID_INVALID)
+	if (tid == ULMK_TID_INVALID || (int32_t)tid == ULMK_EPERM) {
+		(void)ulmk_ep_destroy(g_ep);
+		g_ep = ULMK_EP_INVALID;
 		return ULMK_TID_INVALID;
+	}
 	return tid;
 }

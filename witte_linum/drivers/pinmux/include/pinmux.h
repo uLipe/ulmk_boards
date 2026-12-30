@@ -7,6 +7,7 @@
 
 #define PINMUX_DIR_IN		0u
 #define PINMUX_DIR_OUT		1u
+#define PINMUX_DIR_ANALOG	2u
 
 #define PINMUX_PULL_NONE	0u
 #define PINMUX_PULL_UP		1u
@@ -16,6 +17,7 @@
 #define PINMUX_ALT_GPIO		0u
 
 #define PINMUX_F_OPENDRAIN	(1u << 0)
+#define PINMUX_F_VERY_HIGH_SPEED (1u << 1)
 
 typedef struct {
 	uint8_t port;

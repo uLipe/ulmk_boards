@@ -22,7 +22,7 @@ $(BUILD)/tc275: DRIVERS := can i2c
 $(BUILD)/tc275: tc275.c
 $(BUILD)/witte: BOARD := $(WL)
 $(BUILD)/witte: DRIVERS := i2c dma
-$(BUILD)/witte: CPPFLAGS += -I$(WL)/drivers/pinmux/include -I$(WL)/drivers/pinmux/src
+$(BUILD)/witte: CPPFLAGS += -I$(WL)/drivers/pinmux/include
 $(BUILD)/witte: witte.c
 
 $(TESTS): gen_config

@@ -3,6 +3,7 @@
 # witte_linum/board.cmake — Witte Technology Linum (STM32H753ZI).
 
 set(UL_BOARD_ARCH "arm")
+set(UL_BOARD_USES_COMMON 1)
 set(ULMK_BOARD_CPU "cortex-m7")
 
 # The H753 FPU is double precision (fpv5-d16), which is also what CubeIDE
@@ -29,73 +30,65 @@ set(ULMK_BOARD_SOURCES
 	board_leds.c
 	board_sdram.c
 	board_hil.c
+	drivers/pinmux/src/hardware.c
 	drivers/pinmux/src/server.c
 	drivers/pinmux/src/client.c
+	drivers/gpio/src/hardware.c
 	drivers/gpio/src/server.c
 	drivers/gpio/src/client.c
+	drivers/uart/src/hardware.c
 	drivers/uart/src/server.c
 	drivers/uart/src/client.c
+	drivers/pwm/src/hardware.c
 	drivers/pwm/src/server.c
 	drivers/pwm/src/client.c
+	drivers/can/src/hardware.c
 	drivers/can/src/server.c
 	drivers/can/src/client.c
+	drivers/adc/src/hardware.c
 	drivers/adc/src/server.c
 	drivers/adc/src/client.c
+	drivers/dma/src/hardware.c
 	drivers/dma/src/server.c
 	drivers/dma/src/client.c
+	drivers/display/src/hardware.c
 	drivers/display/src/server.c
 	drivers/display/src/client.c
-	drivers/display_dm/src/server.c
+	drivers/i2c/src/hardware.c
 	drivers/i2c/src/server.c
 	drivers/i2c/src/client.c
+	drivers/touch/src/hardware.c
 	drivers/touch/src/server.c
 	drivers/touch/src/client.c
-	drivers/touch_dm/src/server.c
+	drivers/qspi/src/hardware.c
 	drivers/qspi/src/server.c
 	drivers/qspi/src/client.c
 	${ULMK_BOARD_STM32_SOURCES}
 )
 
 set(ULMK_BOARD_INCLUDES
-	${ULMK_BOARD_STM32_INCLUDES}
 	"${CMAKE_CURRENT_LIST_DIR}/drivers/pinmux/include"
-	"${CMAKE_CURRENT_LIST_DIR}/drivers/pinmux/src"
 	"${CMAKE_CURRENT_LIST_DIR}/drivers/gpio/include"
-	"${CMAKE_CURRENT_LIST_DIR}/drivers/gpio/src"
 	"${CMAKE_CURRENT_LIST_DIR}/drivers/uart/include"
-	"${CMAKE_CURRENT_LIST_DIR}/drivers/uart/src"
 	"${CMAKE_CURRENT_LIST_DIR}/drivers/pwm/include"
-	"${CMAKE_CURRENT_LIST_DIR}/drivers/pwm/src"
 	"${CMAKE_CURRENT_LIST_DIR}/drivers/can/include"
-	"${CMAKE_CURRENT_LIST_DIR}/drivers/can/src"
 	"${CMAKE_CURRENT_LIST_DIR}/drivers/adc/include"
-	"${CMAKE_CURRENT_LIST_DIR}/drivers/adc/src"
 	"${CMAKE_CURRENT_LIST_DIR}/drivers/dma/include"
-	"${CMAKE_CURRENT_LIST_DIR}/drivers/dma/src"
 	"${CMAKE_CURRENT_LIST_DIR}/drivers/display/include"
-	"${CMAKE_CURRENT_LIST_DIR}/drivers/display/src"
-	"${CMAKE_CURRENT_LIST_DIR}/drivers/display_dm/include"
 	"${CMAKE_CURRENT_LIST_DIR}/drivers/i2c/include"
-	"${CMAKE_CURRENT_LIST_DIR}/drivers/i2c/src"
 	"${CMAKE_CURRENT_LIST_DIR}/drivers/touch/include"
-	"${CMAKE_CURRENT_LIST_DIR}/drivers/touch/src"
-	"${CMAKE_CURRENT_LIST_DIR}/drivers/touch_dm/include"
 	"${CMAKE_CURRENT_LIST_DIR}/drivers/qspi/include"
-	"${CMAKE_CURRENT_LIST_DIR}/drivers/qspi/src"
 	"${CMAKE_CURRENT_LIST_DIR}"
 )
 
-if(EXISTS "${CMAKE_SOURCE_DIR}/components/ulmk_device_manager/include/ulmk_device.h")
-	set(ULMK_COMP_ulmk_device_manager_ENABLED ON CACHE BOOL
-		"Enable device manager (required by board_devices.c)" FORCE)
-	list(APPEND ULMK_BOARD_INCLUDES
-		"${CMAKE_SOURCE_DIR}/components/ulmk_device_manager/include")
-	list(APPEND ULMK_BOARD_SOURCES board_devices.c)
-	set(_ULMK_BOARD_HAS_DEV_MGR ON)
-endif()
+# Applications only need the public interfaces, not the Cube and RTT SDKs.
+foreach(_src IN LISTS ULMK_BOARD_SOURCES)
+	if("${_src}" MATCHES "^drivers/.*/(client|server)\\.c$")
+		continue()
+	endif()
+	get_filename_component(_file "${_src}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+	set_property(SOURCE "${_file}" APPEND PROPERTY INCLUDE_DIRECTORIES
+		${ULMK_BOARD_STM32_INCLUDES})
+endforeach()
 
-# App-owned device class contracts — policy in ulmk_apps, not the kernel tree.
-if(EXISTS "${CMAKE_SOURCE_DIR}/../ulmk_apps/ulmk_device_classes/include")
-	list(APPEND ULMK_BOARD_INCLUDES
-		"${CMAKE_SOURCE_DIR}/../ulmk_apps/ulmk_device_classes/include")
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/../common/drivers.cmake")

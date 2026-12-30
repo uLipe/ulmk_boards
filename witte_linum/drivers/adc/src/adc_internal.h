@@ -7,7 +7,6 @@
 
 #define ADC_MSG_CONFIG	1u
 #define ADC_MSG_READ	2u
-#define ADC_NOTIF_DMA	0u
 
 extern ulmk_ep_t g_adc_ep;
 

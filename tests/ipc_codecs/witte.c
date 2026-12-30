@@ -3,26 +3,38 @@
 #include <stdio.h>
 #include <string.h>
 #include "dma_internal.h"
-/* Drive the real private dispatcher with RAM registers, without booting it. */
-#include "drivers/i2c/src/server.c"
+#include "../../common/i2c/server.c"
 
 ulmk_ep_t g_dma_ep = 2u;
-static I2C_TypeDef regs;
+static struct i2c_bus bus;
 static ulmk_msg_t request;
 static ulmk_msg_t jobs[8];
 static unsigned int count;
 static uint8_t tx[DMA_XFER_MAX];
 static int wait_result;
 
-ulmk_tid_t dma_init(void)
+int i2c_hw_init(struct i2c_bus *instance)
 {
+	(void)instance;
 	abort();
 }
 
-int pinmux_apply(const pinmux_cfg_t *cfg)
+/* Codec-only fixture: the actual LL/IRQ sequences run in tests/portable. */
+int i2c_hw_phase(struct i2c_bus *instance, uint8_t addr7, uint8_t *data,
+		 uint8_t len, bool read)
 {
-	(void)cfg;
-	abort();
+	uint8_t slot = read ? ULMK_BOARD_DMA_SLOT_I2C_RX : ULMK_BOARD_DMA_SLOT_I2C_TX;
+	int rc;
+
+	assert(instance == &bus && addr7 == 0x38u);
+	if (!len) {
+		return ULMK_OK;
+	}
+	rc = dma_arm(slot, read ? 0x1024u : 0x1028u, read ? NULL : data, len);
+	if (rc == ULMK_OK) {
+		rc = dma_wait(slot, read ? data : NULL, read ? len : 0u, 500u);
+	}
+	return rc;
 }
 
 static int dma_call_mock(ulmk_msg_t *msg)
@@ -41,7 +53,6 @@ static int dma_call_mock(ulmk_msg_t *msg)
 		assert(!read && dma_unpack_load(msg, tx) == ULMK_OK);
 		break;
 	case 3u:
-		assert(regs.ICR == 0x3f38u && !regs.CR2);
 		assert(msg->words[1] == (read ? 0x1024u : 0x1028u));
 		assert(msg->words[3] == 1000u);
 		break;
@@ -49,10 +60,6 @@ static int dma_call_mock(ulmk_msg_t *msg)
 		assert(count >= 2u && jobs[count - 2u].label == 3u);
 		assert(msg->words[1] == 500u);
 		assert(len == (read ? jobs[count - 2u].words[2] : 0u));
-		assert(regs.CR2 == (0x70u | I2C_CR2_AUTOEND | I2C_CR2_START |
-				    (jobs[count - 2u].words[2] << 16) |
-				    (read ? I2C_CR2_RD_WRN : 0u)));
-		regs.CR2 = 0u;
 		reply.words[0] = (uint32_t)wait_result;
 		assert(len <= sizeof(rx));
 		dma_pack_wait(&reply, rx, len);
@@ -77,7 +84,7 @@ int test_call(ulmk_ep_t ep, ulmk_msg_t *msg)
 	}
 	assert(ep == g_i2c_eps[0]);
 	request = *msg;
-	dispatch(&request, &reply);
+	dispatch(&bus, &request, &reply);
 	assert(!reply.label && !reply.words[1]);
 	*msg = reply;
 	return ULMK_OK;
@@ -90,8 +97,6 @@ static void test_write(void)
 
 	assert(i2c_probe(0u, 0xb8u) == ULMK_OK && !count);
 	assert(request.label == 4u && request.words[0] == 0x38u);
-	assert(regs.CR2 == (0x70u | I2C_CR2_START | I2C_CR2_AUTOEND));
-	regs.CR2 = 0u;
 	for (i = 0u; i < sizeof(data); i++) {
 		data[i] = (uint8_t)(i + 0x80u);
 	}
@@ -127,10 +132,9 @@ static void test_read(void)
 
 	count = 0u;
 	data[0] = 0x55u;
-	regs.ISR = I2C_ISR_NACKF;
+	wait_result = ULMK_ESRCH;
 	assert(i2c_writeread(0u, 0x38u, data, 1u, data, 1u) == ULMK_ESRCH);
 	assert(count == 3u && data[0] == 0x55u);
-	regs.ISR = I2C_ISR_STOPF;
 	wait_result = ULMK_ETIMEOUT;
 	assert(i2c_read(0u, 0x38u, data, 1u) == ULMK_ETIMEOUT && data[0] == 0x55u);
 }
@@ -142,11 +146,13 @@ static void test_invalid(void)
 	struct i2c_request req;
 
 	count = 0u;
-	dispatch(&msg, &reply);
+	dispatch(&bus, &msg, &reply);
 	assert((int32_t)reply.words[0] == ULMK_EINVAL && !reply.words[2] && !count);
 	msg.words[1] = 0x0100u;
 	assert(i2c_unpack_request(&msg, &req) == ULMK_EINVAL);
 	msg.words[1] = 0x1101u;
+	assert(i2c_unpack_request(&msg, &req) == ULMK_EINVAL);
+	msg.words[1] = 0x10101u;
 	assert(i2c_unpack_request(&msg, &req) == ULMK_EINVAL);
 	msg.label = 0u;
 	assert(i2c_unpack_request(&msg, &req) == ULMK_EINVAL);
@@ -163,8 +169,6 @@ static void test_invalid(void)
 int main(void)
 {
 	g_i2c_eps[0] = 1u;
-	g_i2c = &regs;
-	regs.ISR = I2C_ISR_STOPF;
 	test_write();
 	test_read();
 	test_invalid();

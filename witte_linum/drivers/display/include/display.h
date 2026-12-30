@@ -18,9 +18,22 @@ uint16_t *display_write(uint16_t x, uint16_t y, uint16_t w, uint16_t h);
 int display_flip(void);
 int display_on(int on);
 
-/* Dual-FB helpers for LVGL DIRECT (no IPC for map; present waits vsync). */
+/* Map once in the painting thread before display_fb() or display_write().
+ * The identity-mapped window includes both buffers and the LVGL heap.
+ */
 void *display_fb_base(void);
 uint16_t *display_fb(unsigned idx);
+
+struct display_rect {
+	uint16_t x;
+	uint16_t y;
+	uint16_t w;
+	uint16_t h;
+};
+
+/* The server flushes dirty pixels (whole FB if count == 0) before vsync. */
+int display_present_rects(const void *fb, const struct display_rect *rects,
+			  uint32_t count);
 int display_present(const void *fb);
 
 #endif /* DISPLAY_DRV_H */

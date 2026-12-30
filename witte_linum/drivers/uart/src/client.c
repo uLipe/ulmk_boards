@@ -1,27 +1,29 @@
 /* SPDX-License-Identifier: MIT */
-#include <ulmk/microkernel.h>
-#include <stdint.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <ulmk/microkernel.h>
 #include "uart_internal.h"
+#include "../../common/_scalar.h"
 
-static int uart_call(uint8_t n, ulmk_msg_t *msg)
+static int uart_call(uint8_t n, uint32_t op, uint32_t value, uint8_t *out)
 {
-	if (n >= UART_MAX || g_uart_eps[n] == ULMK_EP_INVALID)
+	ulmk_msg_t msg = scalar_request(op, value);
+	uint32_t byte;
+	int rc;
+
+	if (n >= UART_MAX) {
 		return ULMK_ESRCH;
-	return ulmk_ep_call(g_uart_eps[n], msg);
+	}
+	rc = scalar_call(g_uart_eps[n], &msg, &byte);
+	if (rc == ULMK_OK && out) {
+		*out = (uint8_t)byte;
+	}
+	return rc;
 }
 
 int uart_tx_byte(uint8_t n, uint8_t byte)
 {
-	ulmk_msg_t msg;
-	int rc;
-
-	msg.label    = UART_MSG_TX_BYTE;
-	msg.words[0] = byte;
-	rc = uart_call(n, &msg);
-	if (rc != ULMK_OK)
-		return rc;
-	return (int)(int32_t)msg.words[0];
+	return uart_call(n, UART_MSG_TX_BYTE, byte, NULL);
 }
 
 int uart_tx_buf(uint8_t n, const uint8_t *buf, size_t len)
@@ -29,57 +31,29 @@ int uart_tx_buf(uint8_t n, const uint8_t *buf, size_t len)
 	size_t i;
 	int rc;
 
-	if (!buf)
+	if (!buf) {
 		return ULMK_EINVAL;
+	}
 	for (i = 0u; i < len; i++) {
 		rc = uart_tx_byte(n, buf[i]);
-		if (rc != ULMK_OK)
+		if (rc != ULMK_OK) {
 			return rc;
+		}
 	}
 	return ULMK_OK;
 }
 
 int uart_rx_byte(uint8_t n, uint8_t *out)
 {
-	ulmk_msg_t msg;
-	int rc;
-
-	msg.label = UART_MSG_RX_BYTE;
-	rc = uart_call(n, &msg);
-	if (rc != ULMK_OK)
-		return rc;
-	if ((int)(int32_t)msg.words[0] != ULMK_OK)
-		return (int)(int32_t)msg.words[0];
-	if (out)
-		*out = (uint8_t)msg.words[1];
-	return ULMK_OK;
+	return uart_call(n, UART_MSG_RX_BYTE, 0u, out);
 }
 
 int uart_rx_byte_nb(uint8_t n, uint8_t *out)
 {
-	ulmk_msg_t msg;
-	int rc;
-
-	msg.label = UART_MSG_RX_BYTE_NB;
-	rc = uart_call(n, &msg);
-	if (rc != ULMK_OK)
-		return rc;
-	if ((int)(int32_t)msg.words[0] != ULMK_OK)
-		return (int)(int32_t)msg.words[0];
-	if (out)
-		*out = (uint8_t)msg.words[1];
-	return ULMK_OK;
+	return uart_call(n, UART_MSG_RX_BYTE_NB, 0u, out);
 }
 
 int uart_set_baud(uint8_t n, uint32_t baud)
 {
-	ulmk_msg_t msg;
-	int rc;
-
-	msg.label    = UART_MSG_SET_BAUD;
-	msg.words[0] = baud;
-	rc = uart_call(n, &msg);
-	if (rc != ULMK_OK)
-		return rc;
-	return (int)(int32_t)msg.words[0];
+	return uart_call(n, UART_MSG_SET_BAUD, baud, NULL);
 }

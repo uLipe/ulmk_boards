@@ -15,11 +15,7 @@ static int i2c_call(uint8_t n, ulmk_msg_t *msg, uint8_t *rx, size_t len)
 	if (ret != ULMK_OK) {
 		return ret;
 	}
-	ret = (int)(int32_t)msg->words[0];
-	if (ret == ULMK_OK && rx) {
-		ipc_unpack_bytes(&msg->words[2], rx, len);
-	}
-	return ret;
+	return i2c_unpack_reply(msg, rx, len);
 }
 
 int i2c_write(uint8_t n, uint8_t addr7, const uint8_t *data, size_t len)
@@ -37,7 +33,7 @@ int i2c_read(uint8_t n, uint8_t addr7, uint8_t *data, size_t len)
 {
 	ulmk_msg_t msg;
 
-	if (!data || len > I2C_XFER_MAX) {
+	if (!data || !len || len > I2C_XFER_MAX) {
 		return ULMK_EINVAL;
 	}
 	i2c_pack_request(&msg, I2C_MSG_READ, addr7, NULL, 0u, len);
@@ -49,7 +45,7 @@ int i2c_writeread(uint8_t n, uint8_t addr7,
 {
 	ulmk_msg_t msg;
 
-	if ((!w && wlen) || (!r && rlen) || wlen > I2C_WRITEREAD_MAX_TX ||
+	if (!w || !r || !wlen || !rlen || wlen > I2C_WRITEREAD_MAX_TX ||
 	    rlen > I2C_XFER_MAX) {
 		return ULMK_EINVAL;
 	}

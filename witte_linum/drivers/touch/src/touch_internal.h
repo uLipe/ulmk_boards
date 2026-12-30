@@ -5,15 +5,41 @@
 #include <ulmk/microkernel.h>
 #include <touch.h>
 
-/*
- * Legacy client labels above the DM opcode band.
- */
 #define TOUCH_MSG_WAIT		0x10u /* words[0]=timeout_ms */
 #define TOUCH_MSG_READ_XY	0x11u /* -> x, y */
 #define TOUCH_MSG_POLL		0x12u /* non-blocking; returns 1/0 + x,y */
-#define TOUCH_NOTIF_EXTI	0u
-#define FT5X06_REG_TD_STATUS	0x02u
 
 extern ulmk_ep_t g_touch_ep;
+
+static inline void touch_pack_wait(ulmk_msg_t *msg, uint32_t timeout_ms)
+{
+	msg->label = TOUCH_MSG_WAIT;
+	msg->words[0] = timeout_ms;
+}
+
+static inline uint32_t touch_timeout(const ulmk_msg_t *msg)
+{
+	return msg->words[0];
+}
+
+static inline void touch_pack_reply(ulmk_msg_t *reply, int rc, uint16_t x, uint16_t y)
+{
+	reply->words[0] = (uint32_t)rc;
+	reply->words[1] = x;
+	reply->words[2] = y;
+}
+
+static inline int touch_unpack_reply(const ulmk_msg_t *reply, uint32_t op,
+				     uint16_t *x, uint16_t *y)
+{
+	int rc = (int32_t)reply->words[0];
+
+	if ((op == TOUCH_MSG_READ_XY && rc == ULMK_OK) ||
+	    (op == TOUCH_MSG_POLL && rc == 1)) {
+		*x = (uint16_t)reply->words[1];
+		*y = (uint16_t)reply->words[2];
+	}
+	return rc;
+}
 
 #endif /* TOUCH_INTERNAL_H */

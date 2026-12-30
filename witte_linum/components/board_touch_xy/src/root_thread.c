@@ -1,12 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
-#include <i2c.h>
 #include <touch.h>
 #include "board_console.h"
 #include "board_services.h"
-#include "board_devices.h"
-#include "board_config.h"
 
 void ulmk_root_thread(const ulmk_boot_info_t *info)
 {
@@ -14,29 +11,22 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	uint16_t y;
 	int ret;
 
-	board_services_init(info);
-	board_console_puts("\r\ntouch xy\r\n");
-
-	if (board_devices_register() != ULMK_OK) {
-		board_console_puts("board_devices_register failed\r\n");
+	if (board_panel_init(info, BOARD_PANEL_TOUCH) != ULMK_OK) {
 		ulmk_thread_exit();
 	}
 
-	ret = i2c_probe(0u, ULMK_BOARD_TOUCH_ADDR7);
-	board_console_printf("probe ret=%d\r\n", ret);
-
-	ret = touch_read_xy(0u, &x, &y);
-	board_console_printf("read_xy ret=%d x=%u y=%u\r\n", ret, x, y);
-	board_console_puts("waiting for touch...\r\n");
-
+	board_console_puts("\r\ntouch xy\r\nwaiting for touch...\r\n");
 	for (;;) {
-		ret = touch_wait(0u, 1000u);
-		if (ret != ULMK_OK)
-			continue;
+		ret = touch_wait(0u, 0u);
+		if (ret != ULMK_OK) {
+			board_console_printf("touch wait err=%d\r\n", ret);
+			ulmk_thread_exit();
+		}
 		ret = touch_read_xy(0u, &x, &y);
-		if (ret == ULMK_OK)
+		if (ret == ULMK_OK) {
 			board_console_printf("touch x=%u y=%u\r\n", x, y);
-		else
+		} else {
 			board_console_printf("touch read err=%d\r\n", ret);
+		}
 	}
 }

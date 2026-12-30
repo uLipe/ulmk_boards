@@ -14,7 +14,7 @@
 void board_dcache_clean(const void *addr, size_t size);
 void board_dcache_clean_all(void);
 void board_dcache_invalidate(const void *addr, size_t size);
-void board_dcache_clean_invalidate(const void *addr, size_t size);
+int board_dcache_clean_invalidate(const void *addr, size_t size);
 
 /*
  * Clean a rectangle inside a strided buffer (e.g. RGB565 FB).
@@ -25,9 +25,9 @@ void board_dcache_clean_area(void *buf, uint32_t stride,
 			     uint32_t px_size);
 
 /* Same geometry; clean+invalidate (CMSIS "flush") — used before LTDC/DMA. */
-void board_dcache_clean_invalidate_area(void *buf, uint32_t stride,
-					int32_t x, int32_t y,
-					int32_t w, int32_t h,
-					uint32_t px_size);
+int board_dcache_clean_invalidate_area(void *buf, uint32_t stride,
+				      int32_t x, int32_t y,
+				      int32_t w, int32_t h,
+				      uint32_t px_size);
 
 #endif /* BOARD_CACHE_H */

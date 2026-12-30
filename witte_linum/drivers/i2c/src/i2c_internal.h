@@ -2,30 +2,12 @@
 #ifndef I2C_INTERNAL_H
 #define I2C_INTERNAL_H
 
-#include <ulmk/microkernel.h>
-#include <i2c.h>
-#include "drivers/_ipc_bytes.h"
-
-#define I2C_MSG_WRITE		1u
-#define I2C_MSG_READ		2u
-#define I2C_MSG_WRITEREAD	3u
 #define I2C_MSG_PROBE		4u
-
 #define I2C_XFER_MAX		16u
 #define I2C_WRITEREAD_MAX_TX	4u
-#define I2C_NOTIF_EV		0u
 
-extern ulmk_ep_t g_i2c_eps[I2C_MAX];
-
-_Static_assert(I2C_XFER_MAX <= (ULMK_MSG_WORDS - 2u) * sizeof(uint32_t),
-	       "I2C transfer exceeds IPC payload");
-
-struct i2c_request {
-	uint8_t addr7;
-	uint8_t wlen;
-	uint8_t rlen;
-	uint8_t data[I2C_XFER_MAX];
-};
+#include "../../../../common/i2c/_protocol.h"
+#include "drivers/_ipc_bytes.h"
 
 /* Both directions use words 2..5. A NULL write buffer clocks out zeros. */
 static inline void i2c_pack_request(ulmk_msg_t *msg, uint32_t label,
@@ -48,12 +30,15 @@ static inline int i2c_unpack_request(const ulmk_msg_t *msg,
 {
 	uint32_t len = msg->words[1];
 
-	req->addr7 = (uint8_t)(msg->words[0] & 0x7Fu);
+	if (msg->words[0] > 0x7fu || len > UINT16_MAX) {
+		return ULMK_EINVAL;
+	}
+	req->addr7 = (uint8_t)msg->words[0];
 	req->wlen = 0u;
 	req->rlen = 0u;
 	switch (msg->label) {
 	case I2C_MSG_PROBE:
-		return ULMK_OK;
+		return len ? ULMK_EINVAL : ULMK_OK;
 	case I2C_MSG_WRITE:
 		if (len > I2C_XFER_MAX) {
 			return ULMK_EINVAL;
@@ -84,10 +69,20 @@ static inline int i2c_unpack_request(const ulmk_msg_t *msg,
 static inline void i2c_pack_reply(ulmk_msg_t *reply, int rc,
 				  const struct i2c_request *req)
 {
-	*reply = (ulmk_msg_t){ .words = { (uint32_t)rc } };
+	i2c_pack_status(reply, rc);
 	if (rc == ULMK_OK) {
 		ipc_pack_bytes(&reply->words[2], req->data, req->rlen);
 	}
+}
+
+static inline int i2c_unpack_reply(const ulmk_msg_t *reply, uint8_t *rx, size_t len)
+{
+	int rc = i2c_status(reply);
+
+	if (rc == ULMK_OK && rx) {
+		ipc_unpack_bytes(&reply->words[2], rx, len);
+	}
+	return rc;
 }
 
 #endif /* I2C_INTERNAL_H */

@@ -13,22 +13,39 @@
 #define DMA_MSG_LOAD		5u
 #define DMA_LOAD_MAX		12u
 
-#define DMA_JOB_ARM		1u
-#define DMA_JOB_WAIT		2u
-
-#define DMA_NOTIF_TC		0u
-#define DMA_NOTIF_JOB		0u
-#define DMA_NOTIF_ARMED		0u
-#define DMA_NOTIF_DONE		1u
-
-#define DMA_CR_EN		(1u << 0)
-#define DMA_CR_TCIE		(1u << 4)
-#define DMA_CR_MINC		(1u << 10)
-#define DMA_CR_DIR_M2P		(1u << 6)
-#define DMA_CR_PSIZE_16		(1u << 11)
-#define DMA_CR_MSIZE_16		(1u << 13)
+#define DMA_DEFAULT_WAIT_MS	1000u
 
 extern ulmk_ep_t g_dma_ep;
+
+struct dma_request {
+	uint32_t slot;
+	uint32_t arg;
+	uint32_t count;
+};
+
+static inline ulmk_msg_t dma_request(uint32_t op, uint32_t slot,
+				     uint32_t arg, uint32_t count)
+{
+	/* Legacy ARM includes a fourth word; only WAIT starts a timeout. */
+	uint32_t timeout = op == DMA_MSG_ARM ? DMA_DEFAULT_WAIT_MS : 0u;
+
+	return (ulmk_msg_t){ .label = op, .words = { slot, arg, count, timeout } };
+}
+
+static inline struct dma_request dma_decode(const ulmk_msg_t *msg)
+{
+	return (struct dma_request){ msg->words[0], msg->words[1], msg->words[2] };
+}
+
+static inline void dma_set_status(ulmk_msg_t *msg, int rc)
+{
+	msg->words[0] = (uint32_t)rc;
+}
+
+static inline int dma_status(const ulmk_msg_t *msg)
+{
+	return (int32_t)msg->words[0];
+}
 
 _Static_assert(DMA_LOAD_MAX <= (ULMK_MSG_WORDS - 3u) * sizeof(uint32_t),
 	       "LOAD exceeds IPC payload");
@@ -39,7 +56,7 @@ _Static_assert(DMA_XFER_MAX <= (ULMK_MSG_WORDS - 2u) * sizeof(uint32_t),
 static inline void dma_pack_load(ulmk_msg_t *msg, uint8_t slot, uint32_t off,
 				 const uint8_t *data, uint32_t len)
 {
-	*msg = (ulmk_msg_t){ .label = DMA_MSG_LOAD, .words = { slot, off, len } };
+	*msg = dma_request(DMA_MSG_LOAD, slot, off, len);
 	ipc_pack_bytes(&msg->words[3], data, len);
 }
 

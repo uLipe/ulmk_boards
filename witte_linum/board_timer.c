@@ -5,40 +5,23 @@
  */
 #include <stdint.h>
 #include <ulmk/microkernel.h>
+#include "board_ll.h"
 #include "board_timer.h"
 #include "board_config.h"
 
-#define TIM_CR1		0x00u
-#define TIM_PSC		0x28u
-#define TIM_ARR		0x2Cu
-#define TIM_CNT		0x24u
-#define TIM_EGR		0x14u
-#define TIM_CR1_CEN	(1u << 0)
-#define TIM_EGR_UG	(1u << 0)
+#define BOARD_TIM	((TIM_TypeDef *)(uintptr_t)ULMK_BOARD_HIL_TIMER_BASE)
 
-static volatile uint32_t *g_tim
-	__attribute__((section(".user_bss")));
-
-static inline uint32_t tim_w(uint32_t off)
-{
-	return off / sizeof(uint32_t);
-}
+/* Preserves zero before start; the reader still needs its own MPU mapping. */
+static bool clock_running __attribute__((section(".user_bss")));
 
 uint32_t board_timer_now_ticks(void)
 {
-	if (!g_tim)
-		return 0u;
-	return g_tim[tim_w(TIM_CNT)];
+	return clock_running ? LL_TIM_GetCounter(BOARD_TIM) : 0u;
 }
 
 uint32_t board_timer_now_ms(void)
 {
-	uint64_t ticks;
-
-	if (!g_tim)
-		return 0u;
-	ticks = (uint64_t)g_tim[tim_w(TIM_CNT)];
-	return (uint32_t)(ticks / (uint64_t)(ULMK_BOARD_FSTM_HZ / 1000u));
+	return board_timer_now_ticks() / (ULMK_BOARD_FSTM_HZ / 1000u);
 }
 
 uint32_t board_timer_ticks_to_ns(uint32_t dt)
@@ -46,39 +29,71 @@ uint32_t board_timer_ticks_to_ns(uint32_t dt)
 	uint64_t ns;
 
 	ns = ((uint64_t)dt * 1000000000ull) / (uint64_t)ULMK_BOARD_FSTM_HZ;
-	if (ns > 0xFFFFFFFFu)
-		return 0xFFFFFFFFu;
+	if (ns > UINT32_MAX) {
+		return UINT32_MAX;
+	}
 	return (uint32_t)ns;
+}
+
+int board_timer_sleep_us_checked(uint32_t us)
+{
+	uint32_t ms = us ? 1u + (us - 1u) / 1000u : 1u;
+	int rc;
+
+	/* One minute fits the timing wheel at the board's 1 kHz tick. */
+	while (ms > 60000u) {
+		rc = ulmk_sleep_ms(60000u);
+		if (rc != ULMK_OK) {
+			return rc;
+		}
+		ms -= 60000u;
+	}
+	return ulmk_sleep_ms(ms);
 }
 
 void board_timer_sleep_us(uint32_t us)
 {
-	uint32_t ms = (us + 999u) / 1000u;
+	(void)board_timer_sleep_us_checked(us);
+}
 
-	if (ms == 0u)
-		ms = 1u;
-	(void)ulmk_sleep_ms(ms);
+static int map_timer(uint32_t perms)
+{
+	void *map;
+
+	map = ulmk_mem_map(BOARD_TIM, ULMK_BOARD_HIL_TIMER_SIZE, perms,
+			   ULMK_MMAP_PERIPH);
+	return map == BOARD_TIM ? ULMK_OK : ULMK_EPERM;
+}
+
+int board_timer_map_clock(void)
+{
+	return map_timer(ULMK_PERM_READ);
+}
+
+int board_timer_init(void)
+{
+	int rc;
+
+	rc = map_timer(ULMK_PERM_READ | ULMK_PERM_WRITE);
+	if (rc == ULMK_OK) {
+		/* Reset all CR1 modes before loading PSC/ARR, not just CEN. */
+		WRITE_REG(BOARD_TIM->CR1, 0u);
+		LL_TIM_SetPrescaler(BOARD_TIM, 0u);
+		LL_TIM_SetAutoReload(BOARD_TIM, UINT32_MAX);
+		LL_TIM_GenerateEvent_UPDATE(BOARD_TIM);
+		LL_TIM_EnableCounter(BOARD_TIM);
+		if (!LL_TIM_IsEnabledCounter(BOARD_TIM)) {
+			rc = ULMK_EINVAL;
+		}
+	}
+	clock_running = rc == ULMK_OK;
+	/* SysTick is independent of the optional TIM2 counter. */
+	ulmk_tick_start();
+	return rc;
 }
 
 ulmk_tid_t board_timer_start(const ulmk_boot_info_t *info)
 {
 	(void)info;
-
-	g_tim = (volatile uint32_t *)ulmk_mem_map(
-		(void *)(uintptr_t)ULMK_BOARD_HIL_TIMER_BASE,
-		ULMK_BOARD_HIL_TIMER_SIZE,
-		ULMK_PERM_READ | ULMK_PERM_WRITE,
-		ULMK_MMAP_PERIPH);
-	if (!g_tim)
-		return ULMK_TID_INVALID;
-
-	/* Free-running 32-bit @ timer kernel clock (2×PCLK1 when APB1≠1). */
-	g_tim[tim_w(TIM_CR1)] = 0u;
-	g_tim[tim_w(TIM_PSC)] = 0u;
-	g_tim[tim_w(TIM_ARR)] = 0xFFFFFFFFu;
-	g_tim[tim_w(TIM_EGR)] = TIM_EGR_UG;
-	g_tim[tim_w(TIM_CR1)] = TIM_CR1_CEN;
-
-	ulmk_tick_start();
-	return (ulmk_tid_t)1u;
+	return board_timer_init() == ULMK_OK ? ulmk_thread_self() : ULMK_TID_INVALID;
 }
