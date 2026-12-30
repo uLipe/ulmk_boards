@@ -5,8 +5,8 @@
 #include <ulmk/microkernel.h>
 
 /*
- * Board console — IPC server serialises all output (one writer at a time).
- * Format on the client; one WRITE ep_call per line/string (atomic vs SMP).
+ * Each inline WRITE is serialized. Callers requiring whole-line ordering
+ * across CPUs must coordinate writes larger than one IPC payload.
  *
  *   board_console_start(info);   // from board_services_init
  *   board_console_printf("x=%u\r\n", x);

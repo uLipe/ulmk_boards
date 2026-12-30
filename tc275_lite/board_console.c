@@ -2,8 +2,8 @@
 /*
  * board_console.c — IPC console server over ASCLIN0 + RAM log for HIL.
  *
- * Clients format locally then ep_call WRITE(ptr,len).  The server is the
- * sole ASCLIN consumer for console traffic, so SMP lines stay atomic.
+ * Clients format locally. The console serializes inline chunks, not entire
+ * strings: the next chunk can come from another CPU.
  */
 
 #include <stdint.h>
@@ -14,7 +14,7 @@
 #include "board_config.h"
 #include "board_console.h"
 #include <asclin.h>
-#if ULMK_CONFIG_DEBUG_PRINTK && ULMK_CONFIG_BOOT_BANNER
+#if ULMK_CONFIG_BOOT_BANNER
 #include <ulmk/boot_banner.h>
 #endif
 
@@ -154,7 +154,7 @@ void board_console_puts(const char *s)
 }
 
 /*
- * Format into a stack buffer then one WRITE — supports
+ * Format into a stack buffer and send inline — supports
  * %c %s %d %i %u %x %X %p %lu %lx %zu %%
  */
 static void fmt_u32(char *out, uint32_t *pos, uint32_t cap, uint32_t v)

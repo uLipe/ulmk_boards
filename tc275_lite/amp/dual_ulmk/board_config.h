@@ -4,6 +4,9 @@
 
 #include <ulmk/resources.h>
 
+/* The host console owns the kit's single banner and ASCLIN0. */
+#define ULMK_BOARD_CONSOLE_BANNER	1
+
 #define ULMK_BOARD_SRC_BASE		ULMK_DT_SRC_BASE
 #define ULMK_BOARD_SRC_SRE_BIT		10u
 #define ULMK_BOARD_IRQ_TICK		2u
