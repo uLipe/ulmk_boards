@@ -6,11 +6,11 @@
 
 ## Start the services your application needs
 
-The kernel starts `ulmk_root_thread`, not `main`. In that thread call
-[board_services_init](../board_services.c) once. It starts pinmux, the
-ASCLIN0 console, clock access and the tick, then GPIO and the LEDs.
-Start optional hardware servers **from the root**, before their clients
-run. A server must not spawn another driver while handling a request.
+In `ulmk_root_thread`, call [board_services_start](../board_services.c)
+once. It checks the ASCLIN0 resource and starts pinmux, console, time,
+GPIO and LEDs. The `board_services_init(info)` wrapper exits the root on
+failure. Choose **one** entry point. Start optional servers in the root,
+never from another server. Do not retry a partially completed startup.
 
 This single-shot root starts I2C0 and prints one potentiometer sample.
 Use it in place of a component's root, never alongside a second root.
@@ -29,7 +29,9 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 	uint16_t raw;
 	int rc;
 
-	board_services_init(info);
+	if (board_services_start(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
 	if (i2c_init(0u, ULMK_BOARD_I2C0_BITRATE_HZ) == ULMK_TID_INVALID) {
 		board_console_puts("i2c_init failed\r\n");
 		ulmk_thread_exit();
@@ -52,11 +54,10 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 ```
 
 - [I2C](i2c/include/i2c.h): `i2c_init(uint8_t n, uint32_t bitrate_hz)`
-  takes no pin structure. Use the board's 100000 Hz value. The
-  [server](i2c/src/server.c) stores the rate; [early setup](../board_init.c)
-  programs CLC1, FDIV (`INC=1`, `DEC=499`) and PISEL. Changing the
-  argument alone does not retime the bus. Try the [scanner](../components/board_i2c_scanner/src/root_thread.c)
-  to exercise `i2c_probe()`; a valid thread ID does not prove a slave replied.
+  accepts 100000 Hz or zero for the default. The [initializer](i2c/src/server.c)
+  rejects other rates; [early setup](../board_init.c) programs the divider
+  under EndInit. Use the [scanner](../components/board_i2c_scanner/src/root_thread.c)
+  to exercise `i2c_probe()`. A valid thread ID does not prove a slave replied.
 - [ADC](adc/include/adc.h): `adc_init(uint8_t n)` selects module 0.
   The zero in `adc_config(0u)` and `adc_read(0u, &raw)` selects logical
   channel 0. The [client](adc/src/client.c) translates it to group 0,
@@ -64,7 +65,7 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 - [CAN](can/include/can.h): `can_init(0u, 500000u, 1)` selects loopback.
   [PWM](pwm/include/pwm.h): `pwm_init(0u)` starts one GTM server for
   channels 0 and 1. Check the returned server TID, then check each
-  operation separately. For portable clients, use the [device path tutorial](../components/README.md#compare-the-same-peripheral-through-a-device-path).
+  operation separately. See the [native demos](../components/README.md).
 
 ## Follow a CAN receive request
 
@@ -75,9 +76,9 @@ void ulmk_root_thread(const ulmk_boot_info_t *info)
 1. The [application](../components/board_can_loopback/src/root_thread.c)
    calls `can_recv()`. The [client](can/src/client.c) sends `CAN_MSG_RECV`
    to the instance endpoint. It never accesses registers.
-2. The [server](can/src/server.c) maps MultiCAN in its own thread. If
-   `NEWDAT` is clear it acknowledges the IRQ and waits for the RX
-   notification bound by `can_init()`. A pending frame needs no wait.
+2. The [server](can/src/server.c) maps MultiCAN. TX and RX share an IRQ.
+   Successful TX requires `TXPND` with `TXRQ` clear, not a received frame.
+   `can_recv()` checks `NEWDAT` and blocks on a notification if needed.
 3. The server reads the frame and replies over IPC. The client unpacks
    the result. The application prints it through [board_console](../board_console.c),
    another IPC client of [ASCLIN](asclin/src/server.c), which uses TX/RX
@@ -95,10 +96,10 @@ whole device block themselves. Only IRQ consumers need `ULMK_CAP_IRQ`.
 |---|---|
 | [Pinmux](pinmux/src/server.c) | Maps supported PORTs on demand. GPIO, ASCLIN, CAN, I2C and PWM request pad operations by IPC, including the CAN enable pin. |
 | [GPIO](gpio/src/server.c) | Maps only `SCU_ERU` (23), not the watchdog or PLL. |
-| Console front end and [device adapters](../board_devices.c) | No MMIO capabilities. |
+| Console front end | No MMIO capabilities. |
 | Kernel | SRC, INT, CPU control and STM2 stay private. `ulmk_irq_bind_hw()` accepts an SRC address without a userspace SRC mapping. The [dual profile](../amp/dual_ulmk/README.md) has a different inventory. |
 
-[board_timer_start](../board_timer.c) maps STM0 (21) read-only for the
+[board_timer_init](../board_timer.c) maps STM0 (21) read-only for the
 root and starts the tick. Another thread with explicit capabilities needs
 peripheral mapping rights, `ULMK_BOARD_RESOURCE(STM0)` and a successful
 `board_timer_map_clock()` before `board_timer_now_ticks()`. Sleeping needs

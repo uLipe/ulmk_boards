@@ -26,16 +26,6 @@ Compare each `tx` with its `rx`, then check that the next pair advances.
 The expression only checks the received identifier. This experiment does
 not validate a cable, termination or another node on an external bus.
 
-## P4: ask the demo to compare
-
-The [TWAI0 self-test](../../../esp32p4_ev_function/components/board_can_loopback/src/root_thread.c)
-checks the send result, ID `0x100`, length and eight bytes `1` through `8`
-once a second. Match the verdict, since even a failed iteration prints `rx id=`.
-
-```bash
-build_demo board_can_loopback && "$CAP" "$ELF" 'rx id=0x100 len=8 PASS' 15
-```
-
 ## Linum: connect two controllers
 
 Despite its name, [this demo](../../../witte_linum/components/board_can_loopback/src/root_thread.c)
@@ -62,22 +52,23 @@ build_demo board_qspi_jedec && "$CAP" "$ELF" 'QSPI: PASS' 5
    Enabling both demos would give the image two entry points.
 2. In `ulmk_root_thread`, call `board_services_init(info)` once, then
    initialize the extra controller there. Use the **board's** `can.h`:
-   [TC275](../../../tc275_lite/drivers/can/include/can.h),
-   [P4](../../../esp32p4_ev_function/drivers/can/include/can.h) or
+   [TC275](../../../tc275_lite/drivers/can/include/can.h) or
    [Linum](../../../witte_linum/drivers/can/include/can.h). Check for
    `ULMK_TID_INVALID` before making a call.
 3. Send, check the return value, receive and compare the payload. Report
    errors via `board_console_*`. Use `board_timer_sleep_us()` between
    iterations. If receive blocks, the next sleep cannot be the cause.
 
-## When the application should travel
+## Move a client to another board
 
-For a board-independent interface, register a device and open its path.
-The [TC275 variant](../../../tc275_lite/components/board_can_loopback_dm/src/root_thread.c)
-registers `/dev/can0`. On the [Linum](../../../witte_linum/board_devices.c)
-and [P4](../../../esp32p4_ev_function/board_devices.c), the shared examples
-are display and input, not CAN. With the panel attached, try the two
-`ulmk_apps` roots separately:
+Compare the public headers first. The third argument to `can_init` selects
+loopback on TC275 but is a flags mask on Linum. Do not copy a private
+message layout into your application. For the former TC275 device paths,
+use the [native demo equivalents](../../../tc275_lite/components/README.md).
+
+On **Linum only**, try these `ulmk_apps` roots in separate images. The
+first uses the [display client](../../../witte_linum/drivers/display/include/display.h);
+the second needs only the [touch chain](../../../witte_linum/drivers/touch/include/touch.h).
 
 ```bash
 build_demo display_hello && "$CAP" "$ELF" 'display_hello: PASS' 10
@@ -85,7 +76,7 @@ build_demo display_touch && "$CAP" "$ELF" 'press' 15
 ```
 
 Look for a blue frame first. In the second run touch the panel during the
-capture. `display_touch: ready` only means `/dev/input0` opened; `press`
-requires an input event.
+capture. `display_touch: ready` is a startup marker; only `press`
+shows an input event.
 
 Next: [Implement a driver call](../developer-guide/index.md).

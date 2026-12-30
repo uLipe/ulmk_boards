@@ -20,12 +20,13 @@ mais próxima, sem copiar os endereços dela. Comece por estes arquivos:
 | [dts/board.dts](../../../witte_linum/dts/board.dts) | Nomeie os bancos físicos, atribua IDs estáveis e tipos aos recursos exportados e marque os que exigem uma verificação na partida. |
 
 Com `dts/board.dts`, o build do kernel gera `resources.ld`, `resources.c`
-e `ulmk/resources.h`. A Linum deixa o bloco `MEMORY` a cargo desse gerador.
-Sem a árvore da placa, forneça o bloco diretamente, como no
-[mapa do P4](../../../esp32p4_ev_function/memory.ld). Não declare um banco
-duas vezes. Confira `KERNEL_FLASH`, `KERNEL_RAM`, `SHARED_RAM` e `PERIPH`
-no manual do chip. Mantenha os cabeçalhos de boot e os ajustes de seções
-na placa, como os [vetores do P4](../../../esp32p4_ev_function/vectors.ld.in).
+e `ulmk/resources.h`. Não duplique um banco de memória gerado. Veja um exemplo
+de seção específica no [cabeçalho de boot do TC275](../../../tc275_lite/bmhd.ld.in).
+Confira endereços físicos, clocks, pinos e interrupções no manual do chip.
+O DTS descreve hardware, não caminhos de fontes nem política da aplicação.
+Compare IDs, bases e tamanhos gerados com cada janela solicitada. Na Linum,
+DMA1 e DMAMUX1 são recursos distintos: não autorize uma janela única para
+ambos só porque os registradores são adjacentes.
 
 ## 2. Chegue à thread raiz com um núcleo
 
@@ -56,14 +57,19 @@ execução. Documente como recuperar o alvo **antes** da primeira gravação.
 ## 3. Verifique a temporização e a entrega de interrupções
 
 Alterne uma saída periodicamente com um [serviço de temporização](../../../witte_linum/board_timer.c).
-A Linum usa `ulmk_sleep_ms()` para esperar e TIM2 só para medir o tempo.
-Para eventos de periférico, arme o evento e aguarde uma notificação,
-sem consultar um contador em laço. Se o chip tiver
-matriz de interrupções, use `ULMK_CONFIG_BOARD_IRQ_CTRL` e implemente os
-[hooks de conexão e desconexão](../../../esp32p4_ev_function/board_irq.c)
-para rotear a linha no momento da associação. Mantenha o tick, as
-interrupções entre núcleos e as de periféricos no mesmo nível de prioridade.
-O escalonamento ocorre na saída da trap ou da interrupção.
+Nos dois kits, `board_timer_sleep_us()` arredonda para cima em milissegundos
+inteiros (mínimo de um) e usa `ulmk_sleep_ms()`. Pedir 200 µs resulta em um
+pedido de 1 ms, não em um prazo de 200 µs. A resolução do tick e o escalonamento
+também afetam o despertar. Ativar o tick não concede acesso ao contador de
+medição (STM0 no TC275, TIM2 na Linum). `board_timer_init()` ativa o tick mesmo
+se o mapeamento falhar. Use `board_timer_map_clock()` na thread leitora autorizada
+sem mapa herdado e `board_timer_sleep_us_checked()` para detectar erros de espera.
+
+Arme o evento e bloqueie em uma notificação, sem consultar um contador em laço.
+Se houver uma matriz de interrupções, roteie as linhas na associação pelos
+hooks de IRQ da placa. Mantenha o tick, as interrupções entre núcleos e as de
+periféricos no mesmo nível de prioridade. O escalonamento ocorre na saída da
+trap ou da interrupção.
 
 ## 4. Adicione um driver e depois aumente a carga
 
@@ -71,13 +77,53 @@ Registre um único [componente raiz](../../../witte_linum/components/board_qspi_
 em `components/`. Siga o [contrato cliente/servidor](../developer-guide/index.md).
 Confira a primeira resposta, a segunda e o caso de erro. Repita as demos
 originais de console e temporização se mudar clocks ou pinos compartilhados.
-Só então acrescente buffers externos, manutenção de cache e adaptadores de tela.
-
 Para vários núcleos, prepare as pilhas secundárias e uma interrupção real
-entre núcleos antes de habilitar `--enable-smp`. Compare com a
-[partida do P4](../../../esp32p4_ev_function/board_smp.c). Verifique se um
-núcleo consegue acordar uma thread no outro quando este está ocioso. Uma
-consulta em laço no idle esconderia a falta da interrupção. Registre o
-comando de build, as ligações, o sinal de sucesso e a recuperação de cada caso.
+entre núcleos antes de habilitar `--enable-smp`. Verifique um despertar remoto
+com o núcleo de destino ocioso. Uma consulta em laço no idle esconderia a
+falta da interrupção.
+
+## 5. Adicione um backend de controlador
+
+Mantenha a API pública sem tipos do fabricante. Cliente e servidor compartilham
+um codec privado. O servidor serializa pedidos, valida tamanhos e controla
+prazos, conclusão e respostas. Selecione o backend no build pela família do
+controlador. Deixe nele a ordem de acesso aos registradores, eventos, recuperação
+e barreiras, sem decodificar IPC. Não inclua headers privados de outro driver.
+
+- [TC275](../../../tc275_lite/deps/README.pt-BR.md): prefira funções iLLD compatíveis,
+  depois auxiliares Std ou inline e então definições de registradores IFX.
+  Confira dependências de `mfcr` e EndInit antes de usar uma rotina em userspace.
+- [Linum](../../../witte_linum/deps/README.pt-BR.md): prefira STM32Cube LL. Considere
+  a HAL só se não assumir o SysTick, bloquear internamente ou depender de callbacks
+  ausentes. O pacote não oferece LL dedicado a QSPI; use campos CMSIS Device
+  quando não houver operação compatível.
+- Para acessos manuais, registre operação, contexto, API descartada, motivo,
+  alternativa e teste. No boot inicial, não dependa de globais inicializadas.
+
+Veja o [contrato de PWM](../../../common/pwm/_hardware.h). O [backend do TC275](../../../tc275_lite/drivers/pwm/src/hardware.c)
+usa clock fixo, assume 1 kHz para frequência zero e limita o duty a 1000.
+O [backend da Linum](../../../witte_linum/drivers/pwm/src/hardware.c) usa prescaler
+e rejeita essas entradas. Teste canais independentes, arredondamento e duty de
+0 e 100% em cada um. O [contrato de I2C](../../../common/i2c/_hardware.h) usa
+fases separadas de START até STOP. Teste limites de tamanho, NACK, perda de arbitragem
+e recuperação. STOP seguido de START não equivale a repeated START. Registre à
+parte os resultados físicos: kit, build, ligações, marcador e recuperação. Um
+scanner sem dispositivo não prova uma transferência com sucesso; GPIO exige
+apertar o botão e CAN externo precisa de outro nó. Sem o kit, o HIL da Linum
+continua pendente.
+
+### O que já pode ser reutilizado
+
+| Classe | Periférico | Limite da reutilização |
+|---|---|---|
+| B — servidor comum | PWM | Mesmo codec e servidor. O cliente preserva os erros e limites de entrada de cada API. |
+| B — servidor comum | I2C | TC275: FIFO, 8 bytes, escrita e leitura em chamadas separadas. Linum: DMA, 16 bytes, operação combinada de até 4 bytes escritos e 16 lidos em uma chamada. |
+| C — API semelhante | GPIO, CAN e ADC | A ERU não tem equivalente implementado na Linum. A conclusão TX do MultiCAN não equivale a enfileirar uma mensagem FDCAN. Uma conversão VADC não tem a mesma posse de buffer do ADC com DMA. |
+| D — específico | GPSR, LTDC, FT5446 | Roteamento, painel e topologia do kit permanecem no BSP. |
+
+Nenhum piloto chega à classe A (cliente, codec e servidor comuns). Rode os
+[vetores de conformidade](../../../tests/portable/Makefile) antes de promover
+um controlador. A Linum só publica LTDC após validar SDRAM e PLL3 no boot.
+O servidor não mapeia RCC; perder o clock do painel não impede usar o touch.
 
 A seguir: [Referência de comandos e código](../reference/index.md).

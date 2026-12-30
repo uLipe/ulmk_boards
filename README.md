@@ -4,7 +4,7 @@
 
 Start with a blinking light. Then send a frame and watch it come back.
 This repository supplies the wiring definitions, drivers and examples that
-let the same microkernel run on three different kits.
+let the same microkernel run on two kits.
 
 ## Choose a kit
 
@@ -12,7 +12,10 @@ let the same microkernel run on three different kits.
 |---|---|
 | Follow the frame experiment or run on three cores | [Infineon AURIX TC275 Lite Kit](tc275_lite/README.md) |
 | Drive a parallel display and read touch on a single core | [Witte Technology Linum](witte_linum/README.md) |
-| Drive a serial display or split work across two cores | [Espressif ESP32-P4 Function EV Board](esp32p4_ev_function/README.md) |
+
+The root starts the requested services. Applications use native IPC
+clients. See [migration and board history](docs/en/reference/index.md)
+for changes to supported targets and the old device registry.
 
 ## Read in order
 

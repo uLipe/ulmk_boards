@@ -22,8 +22,9 @@ alignment, including 256 KiB for user text and 32 KiB for user RAM.
 | External NOR | QUADSPI | Indirect commands, not RAM at boot |
 
 The [startup probe](../board_init.c) records `0x53444F4B` on success or
-`0x53444641` on failure. The [userspace check](../board_sdram.c) writes
-the first two words again: run it before any framebuffer occupies them.
+`0x53444641` on failure. The [userspace check](../board_sdram.c) temporarily
+overwrites two words, cleans and invalidates the cache, checks the pattern
+and restores the words. Run it before drawing, never on an active buffer.
 
 ## Select the controller
 
@@ -37,33 +38,50 @@ the first two words again: run it before any framebuffer occupies them.
 
 ## Share DMA without sharing registers
 
-The [DMA service](dma/src/server.c) owns DMA1 and DMAMUX with a worker
-per stream slot. Data crosses the interface through copy-in/copy-out IPC.
-The [ADC](adc/src/server.c) uses slot 0 for a two-byte one-shot conversion;
-`adc_scan_all` performs ten reads. The [I2C3 driver](i2c/src/server.c)
-uses slots 1 and 2 for TX and RX, plus the event interrupt. Both initialize
-DMA from their initialization paths in the root thread.
+One [DMA server](dma/src/server.c) maps DMA1 and DMAMUX1 as separate
+resources. It tracks an owner per slot and copies data through IPC. Each
+buffer occupies its own 32-byte cache line. ARM starts the transfer; WAIT
+starts the caller's timeout in milliseconds and consumes the completion,
+including an IRQ that arrived before WAIT. Do not reuse an armed slot.
+
+[ADC](adc/src/server.c) uses slot 0 for a two-byte conversion. The
+[I2C3 backend](i2c/src/hardware.c) uses slots 1 and 2 for TX and RX. It
+checks STOP and errors separately from DMA completion. I2C supports 100
+and 400 kHz; the touch setup selects 400 kHz.
 
 [Touch](touch/src/server.c) uses the FT5446 at `0x38` on I2C3 (PH7/PH8,
 400 kHz). Its own server maps EXTI and SYSCFG to handle the active-low
 PH9 interrupt on EXTI9. A generic GPIO subscription is not needed.
 
+## Start only the requested panel services
+
+From the root, call [board_panel_init](../board_services.h) **instead of**
+`board_services_init`. Pass `BOARD_PANEL_DISPLAY`, `BOARD_PANEL_TOUCH` or
+their bitwise OR. Check for `ULMK_OK` before starting consumers. A partial
+failure is not safe to retry. The [startup code](../board_services.c)
+shares console, timer and pinmux without initializing the board LEDs.
+
+- Touch: bring up DMA and I2C, probe the FT5446, then start touch. No SDRAM,
+  display or backlight is needed. [board_touch_xy](../components/board_touch_xy/src/root_thread.c)
+  checks `touch_wait` and `touch_read_xy` before printing coordinates.
+  With [touch_poll](touch/include/touch.h), `1` means pressed with valid
+  coordinates, `0` released and a negative value an error.
+- Display: check the boot SDRAM resource, start LTDC, turn the display on
+  with `display_on(1)` and enable the PWM backlight. This does not start touch.
+
 ## Present a frame
 
-[board_devices_register](../board_devices.c) starts the display, maps
-SDRAM for the root, registers [display_dm](display_dm/src/server.c),
-sets the backlight and starts I2C before touch and [touch_dm](touch_dm/src/server.c).
-The device names are `/dev/disp0` and `/dev/input0`.
-
-Mappings are per thread. A drawing worker needs `ULMK_CAP_MAP_SHARED`
-and must call `board_devices_map_fb()` before accessing pixels. Use
-`ULMK_MMAP_SHARED` with Normal memory attributes, not a Device mapping.
+Call [display_fb_base()](display/include/display.h) once in the drawing
+thread with `ULMK_CAP_MAP_SHARED`. Stop on `NULL`. `display_fb(0u)` and
+`display_fb(1u)` return addresses, not permission to access memory.
 Two 1024×600 RGB565 frames occupy `0x258000` bytes. The 5 MiB LVGL pool
 starts immediately after them, as defined in [board_config.h](../board_config.h).
 
-The [LTDC server](display/src/server.c) handles `display_write` and
-`display_flip`. It programs the shadow address, requests reload at vertical
-blanking and blocks for the line interrupt. A working backlight without
-updates is a reason to check the mapping and reload notification separately.
+Use `display_present(fb)` for a full frame. For partial updates, pass
+`struct display_rect` entries to `display_present_rects(fb, rects, count)`.
+The [client](display/src/client.c) sends geometry inline, not a pointer to
+the list. The [LTDC server](display/src/server.c) handles cache maintenance
+and synchronizes the switch to vertical blanking. Check the return value
+before reusing a buffer. A lit backlight does not prove a successful reload.
 
 Next: [Follow the flash identification request](../../docs/en/developer-guide/index.md).

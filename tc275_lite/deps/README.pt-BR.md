@@ -51,8 +51,8 @@ coerentes com [board_config.h](../board_config.h).
   usar tipos SFR e funções `IFX_INLINE`. Rotinas completas de `IfxPort.c`,
   `IfxAsclin.c` e `IfxI2c.c` podem executar `mfcr` via funções do watchdog
   e provocar trap em `ULMK_PRIV_DRIVER`.
-- [illd.cmake](illd.cmake) adiciona os caminhos dos headers e seleciona
-  os mapas de pinos disponíveis e `IfxScuEru.c`. Ao atualizar a iLLD,
-  confira essa lista e os privilégios de cada nova dependência. Repita
+- [illd.cmake](illd.cmake) exige `IfxScuEru.c` para rotear a ERU. O BSP
+  fornece os pinos; instalar tabelas extras da iLLD não altera os fontes
+  compilados. Ao atualizar a iLLD, confira os privilégios de cada nova dependência. Repita
   as [verificações da placa](../scripts/README.pt-BR.md), inclusive nos
   demais periféricos que compartilham a configuração dos clocks.

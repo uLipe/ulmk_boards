@@ -10,16 +10,17 @@ receives it inside the chip. You only need a USB data cable and the kit.
 Leave the external CAN bus disconnected. Each pair of console lines
 lets you check the payload even if you missed the startup banner.
 
-On this kit the userspace console sends the banner through the ASCLIN
-driver when the service starts. The kernel does not write to the UART.
-The banner is not stored in the RAM log used for hardware checks.
+On this kit the userspace console sends the boot banner through ASCLIN
+before the first application message. The full banner is on by default,
+including on AMP hosts with `ULMK_CONFIG_DEBUG_PRINTK=0`. The kernel does
+not write to the UART. The banner stays out of the RAM log used for
+hardware checks.
 
 ## Build one application
 
-1. Keep `ulmk`, `ulmk_apps` and `ulmk_boards` side by side. The kernel
-   supplies `tools/dev.py`; `ulmk_apps` supplies device class headers.
-   Use Python 3 and Docker on the host. The build runs in the ulmk dev
-   container and does not need USB.
+1. Keep `ulmk` and `ulmk_boards` side by side. Use Python 3 and Docker on
+   the host. The container build needs neither USB nor `ulmk_apps` for
+   this native demo. Add `ulmk_apps` for FreeRTOS and silicon tests.
 2. [Install the TC27D headers](deps/README.md) once in this board checkout.
 3. From the **`ulmk` root** on the host, run:
 
@@ -38,7 +39,7 @@ provides the only `ROOT_THREAD`. The default image runs on CPU0 (UP).
 ## Flash and read the echo
 
 **This replaces the application in PFlash.** Use a dedicated Linux x86-64
-host session. The flash script can terminate other OpenOCD processes.
+host session. The flash script refuses an active OpenOCD session.
 Connect just this kit, [install the host tools and start TAS](scripts/README-openocd.md)
 in a separate terminal. Close any debugger or serial monitor.
 
@@ -80,7 +81,7 @@ Following the cross-board tutorials? Continue with [first boot and LED timing](.
 | Your goal | Where to start |
 |---|---|
 | Change the example or use another peripheral | [Components, pin assignments and expected output](components/README.md) |
-| Write a client or port an application | [Start a driver and follow IPC](drivers/README.md) · [Device registration](board_devices.c) |
+| Write a client or port an application | [Start a driver and follow IPC](drivers/README.md) · [Native migration](components/README.md#migrate-the-four-device-manager-demos) |
 | Maintain the BSP | [Memory, clocks and permissions](drivers/README.md#hardware-reference) · [iLLD integration](deps/README.md) · [Kit manual](https://www.infineon.com/assets/row/public/documents/10/44/infineon-aurix-tc275-lite-kit-usermanual-en.pdf) |
 | Investigate boot or debugging | [Host troubleshooting](scripts/README-openocd.md) · [OpenOCD targets](openocd/README.md) · [Patch maintenance](openocd/patches/README.md) |
 | Validate an image or compare latencies | [UP/SMP silicon suite, board checks and benchmarks](scripts/README.md) |

@@ -17,7 +17,7 @@ Para trocar de projeto, atribua a `APP` **um** dos nomes abaixo. Execute
 no host, a partir de `ulmk`, com as [dependências](../deps/README.pt-BR.md)
 instaladas. O caminho de saída é o mesmo. Só grave com o kit dedicado e
 o [TAS ativo](../scripts/README-openocd.pt-BR.md): a gravação substitui
-a aplicação na PFlash e pode encerrar outras sessões OpenOCD.
+a aplicação na PFlash e exige acesso exclusivo ao depurador.
 
 ```bash
 BOARD=../ulmk_boards/tc275_lite
@@ -49,11 +49,11 @@ para perfis com várias imagens.
 | [board_irq_attach_blinky](board_irq_attach_blinky/src/root_thread.c) | Somente UP. Procure `attach ok` e `heartbeat hits=` crescente. STM1 CMP0 é rearmado a cerca de 5 Hz; a thread acordada altera os LEDs. |
 | [freertos_blinky](freertos_blinky/src/root_thread.c) e [freertos_sem_demo](freertos_sem_demo/src/root_thread.c) | A camada de compatibilidade `freertos` executa tarefas sobre o ulmk em espaço de usuário, sem outro RTOS. Confira os LEDs alternados ou `Task A` e `Task B got sem`. |
 
-**Leitura da grade I2C:** o endereço zero fica em branco. De `0x01` a
-`0x7f`, um endereço hexadecimal indica ACK e `--` indica falha na consulta,
-como NACK. Após o primeiro timeout, as células restantes recebem `TO` sem
-novas consultas. `found 0 device(s)` pode ser válido no barramento vazio;
-uma linha de `TO` não prova que não há dispositivos.
+**Leitura da grade I2C:** zero fica em branco; um endereço em hexadecimal
+indica ACK e `--` indica NACK. `TO` marca timeout, `!!` outro erro e `..`
+um endereço não testado após interromper a varredura. Confira se houve
+`scan incomplete` antes de interpretar `found 0 device(s)` como barramento
+vazio. Um teste positivo exige um dispositivo conhecido.
 
 **Escolha da interrupção:** para bordas, use `gpio_subscribe()` em um pino
 da [tabela ERU](../drivers/gpio/src/server.c), como P00.4 (canal 2, seleção 2).
@@ -63,20 +63,23 @@ o kernel reconhecer a IRQ e sinalizar a notificação. Nunca chame o IPC dos
 LEDs nesse callback. [board.cmake](../board.cmake) habilita
 `ULMK_CONFIG_IRQ_ATTACH` por padrão; desabilitá-lo resulta em `ENOTSUP`.
 
-## Comparar o mesmo periférico pelo caminho de dispositivo
+## Migre as quatro demos do Device Manager
 
-Mantenha o kit e a entrada do teste. Compile o componente `_dm` equivalente
-em uma imagem **separada**. A thread raiz registra um adaptador por meio
-de [board_devices.c](../board_devices.c); clientes portáveis usam `ulmk_open`
-e as APIs de classe sobre `ulmk_read`, `ulmk_write` ou `ulmk_ioctl`.
-Os headers das classes vêm de `ulmk_apps/ulmk_device_classes`.
+Retire o sufixo `_dm` da seleção salva e compile um componente nativo por
+imagem. Remova da raiz o adaptador, a busca no registro e o handle de classe.
+Confira `board_services_start(info)` uma única vez e inicie os drivers opcionais
+na raiz. Não inicie o GPIO duas vezes. Uma falha pode deixar servidores em
+execução: interrompa os consumidores dependentes em vez de repetir a partida.
 
-| Componente | Caminho | Comparação |
-|---|---|---|
-| [board_adc_pot_dm](board_adc_pot_dm/src/root_thread.c) | `/dev/adc0` | Compare `ulmk_adc_read()` com `adc_read()` para o canal 0. |
-| [board_pwm_led_dm](board_pwm_led_dm/src/root_thread.c) | `/dev/pwm0` | A raiz chama `pwm_dm_bind_hw()` após a abertura, antes de configurar os dois canais. |
-| [board_can_loopback_dm](board_can_loopback_dm/src/root_thread.c) | `/dev/can0` | Compare o quadro recebido com o enviado. |
-| [gpio_led_notify_dm](gpio_led_notify_dm/src/root_thread.c) | `/dev/gpio0` | Ainda é preciso apertar o botão; a API dos LEDs continua específica da placa. |
+| Selecione agora | Partida e chamadas nativas |
+|---|---|
+| `board_adc_pot` | `adc_init(0u)`, `adc_config(0u)` e `adc_read(0u, &raw)`. Use `raw` só em caso de sucesso. |
+| `board_pwm_led` | `pwm_init(0u)` inicia o servidor. Use `pwm_config`, `pwm_enable` e `pwm_set_duty` em milésimos. Não há vínculo de hardware separado. |
+| `board_can_loopback` | `can_init(0u, 500000u, 1)`, depois `can_send` e `can_recv` com `can_frame_t`. Compare ID, DLC e dados. |
+| `gpio_led_notify` | Use o serviço GPIO já ativo com `gpio_config` e `gpio_get`. Aperte o botão para testar a mudança. |
+
+O [guia de drivers](../drivers/README.pt-BR.md) mostra como conferir o ID do servidor
+e o resultado da operação separadamente. Não são necessários headers de classe.
 
 ## Um kernel em três núcleos
 
@@ -95,7 +98,8 @@ python3 tools/dev.py build --board "$BOARD" --clean --enable-smp \
   `CPU1 decoded seq` e confira os dois LEDs.
 - [smp_tps_pwm](smp_tps_pwm/src/root_thread.c): gire o potenciômetro. CPU0
   e CPU1 pedem amostras a 10 Hz ao servidor da CPU2 e controlam saídas
-  PWM complementares.
+  PWM complementares. Um erro de ADC mantém o duty anterior; uma amostra
+  zero é válida.
 
 Em SMP, a CPU1 usa STM1 para seu tick. Não combine esse modo com o exemplo
 de attach UP. Para capturas automáticas, use o [guia HIL](../scripts/README.pt-BR.md).

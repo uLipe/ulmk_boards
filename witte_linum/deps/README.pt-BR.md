@@ -10,17 +10,16 @@ Em `ulmk/`, com Git e acesso à rede, execute:
 ../ulmk_boards/witte_linum/deps/fetch.sh
 ```
 
-Confira antes os destinos. [fetch.sh](fetch.sh) conserva as pastas que
-contêm um diretório `.git`, sem atualizar nem conferir a revisão. Ele
-remove e recria os demais destinos com esses nomes. Antes de executar,
-preserve as alterações locais ou as cópias instaladas manualmente.
+[fetch.sh](fetch.sh) confere os checkouts Git existentes com as tags abaixo.
+Se a tag faltar ou o commit divergir, o script para sem apagar arquivos
+locais. Ele não verifica edições sem commit. Use checkouts limpos nas medições.
 
 | Destino | Revisão em uma instalação nova | Arquivo necessário |
 |---|---|---|
 | `cmsis_device_h7` | ST `v1.10.7` | `Include/stm32h753xx.h` |
 | `cmsis_core` | ST `v5.9.0` | `Core/Include/core_cm7.h` |
 | `stm32h7xx_hal_driver` | ST `v1.11.6` | `Inc/stm32h7xx_ll_gpio.h` |
-| `rtt` | Branch padrão do SEGGER RTT, sem revisão fixa | `RTT/SEGGER_RTT.c` |
+| `rtt` | SEGGER RTT `V8.58.0` | `RTT/SEGGER_RTT.c` |
 
 ## O que entra no executável
 
@@ -29,8 +28,11 @@ do CMSIS e as funções inline da camada LL da ST. [board_ll.h](board_ll.h)
 reúne os cabeçalhos; [board.cmake](../board.cmake) define `STM32H753xx`
 e `RTT_USE_ASM=0`. O executável não inclui os arquivos `.c` da HAL do
 Cube nem as rotinas `HAL_*`. [board_init.c](../board_init.c) configura
-os clocks. Controladores sem cobertura da LL, como o [FDCAN](../drivers/can/src/server.c),
-usam diretamente as definições do CMSIS.
+os clocks. Controladores sem cobertura da LL, como o [FDCAN](../drivers/can/src/hardware.c),
+usam diretamente as definições do CMSIS. O [backend USART1](../drivers/uart/src/hardware.c)
+usa LL para a FIFO e o baud rate, mas CMSIS para direção e seleção de eventos.
+As funções LL correspondentes usam acessos exclusivos em memória do tipo
+Device. Só o servidor escreve em CR1.
 
 [rtt.cmake](rtt.cmake) compila `SEGGER_RTT.c`. A [configuração local](SEGGER_RTT_Conf.h)
 reserva 4096 bytes no sentido placa-host e 64 bytes no sentido inverso.

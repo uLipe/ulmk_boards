@@ -8,8 +8,10 @@ desenhar na tela, confira se a thread raiz recebeu a memória externa.
 
 ## Prepare a bancada
 
-Mantenha `ulmk`, `ulmk_boards` e `ulmk_apps` lado a lado. Use Python 3
-e Docker para compilar. No host, conecte o [J-Link via SWD](jlink/README.pt-BR.md)
+Mantenha `ulmk` e `ulmk_boards` lado a lado. Acrescente `ulmk_apps` para os
+casos gráficos e de silício. Use Python 3 e Docker para o build. Estas são
+instruções de bancada; a validação física da migração está pendente.
+No host, conecte o [J-Link via SWD](jlink/README.pt-BR.md)
 e instale as ferramentas da SEGGER, `arm-none-eabi-objcopy` e
 `arm-none-eabi-nm`. O console usa **RTT no canal 0**, não a USART1.
 Confira a [preparação das dependências](deps/README.pt-BR.md) antes de
@@ -67,15 +69,16 @@ distingue três falhas:
 | `(probe)` | [Verificação de disponibilidade](board_sdram.c) após o mapeamento |
 
 `SDRAM: PASS` confirma a partida, não testa toda a memória. Com o painel
-conectado, experimente as aplicações portáveis de `ulmk_apps` separadamente:
+conectado, experimente as aplicações gráficas de `ulmk_apps` separadamente:
 
 ```bash
 build_linum display_hello && "$CAP" "$ELF" 'display_hello: PASS' 5
 build_linum display_touch && "$CAP" "$ELF" 'press' 10
 ```
 
-A primeira exibe um quadro azul por `/dev/disp0`. Toque no painel durante
-a segunda execução para ver `press` e `release` de `/dev/input0`. Para
+A primeira usa `BOARD_PANEL_DISPLAY` para exibir um quadro azul. A segunda
+usa `BOARD_PANEL_TOUCH` sem tela nem luz de fundo; toque no painel e solte
+para ver `press` e `release`. Para
 o benchmark do LVGL 9.5 em modo DIRECT com dois buffers, inicialize o
 submódulo de **aplicações**:
 
@@ -100,7 +103,7 @@ comprova a forma de onda.
 | `board_pwm_buzzer` | `PWM buzzer` e tom de 2 kHz alternando entre som e silêncio a cada 250 ms |
 | `board_can_loopback` | `tx id=123` e depois `rx id=123` em um [barramento de bancada conectado](../docs/pt-BR/user-guide/index.md) |
 | `board_qspi_jedec` | `QSPI JEDEC:` e `QSPI: PASS`; só `TC OK` indica ID não reconhecido |
-| `board_touch_xy` | `probe ret=`, `waiting for touch...` e, ao tocar, `touch x=` |
+| `board_touch_xy` | `waiting for touch...` e, ao tocar, `touch x=` |
 
 ```bash
 build_linum board_qspi_jedec && "$CAP" "$ELF" 'QSPI: PASS' 5
@@ -117,6 +120,9 @@ build_linum silicon_e2e && "$BOARD/scripts/hil-silicon-e2e.sh" "$ELF"
 build_linum silicon_device_manager &&
     "$BOARD/scripts/hil-silicon-device-manager.sh" "$ELF"
 ```
+
+`silicon_device_manager` usa o componente genérico com servidores simulados,
+sem os drivers do painel. Use os exemplos gráficos para testar o hardware real.
 
 Se LD1 piscar mas o RTT vier vazio, feche outros clientes do depurador,
 confira se o símbolo `_SEGGER_RTT` corresponde à imagem gravada e repita a

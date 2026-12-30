@@ -4,7 +4,7 @@
 
 Comece fazendo uma luz piscar. Depois, envie um quadro e veja o que volta.
 Este repositório reúne as definições de pinagem, os drivers e os exemplos
-que permitem rodar o mesmo microkernel em três kits diferentes.
+que permitem rodar o mesmo microkernel em dois kits.
 
 ## Escolha o kit
 
@@ -12,7 +12,10 @@ que permitem rodar o mesmo microkernel em três kits diferentes.
 |---|---|
 | Acompanhar o experimento com quadros ou usar três núcleos | [Infineon AURIX TC275 Lite Kit](tc275_lite/README.pt-BR.md) |
 | Controlar uma tela paralela e ler o toque com um único núcleo | [Witte Technology Linum](witte_linum/README.pt-BR.md) |
-| Controlar uma tela serial ou dividir o trabalho entre dois núcleos | [Espressif ESP32-P4 Function EV Board](esp32p4_ev_function/README.pt-BR.md) |
+
+A thread raiz inicia os serviços solicitados. As aplicações usam clientes
+IPC nativos. Consulte [migração e histórico das placas](docs/pt-BR/reference/index.md)
+para entender a mudança de alvos e a retirada do registro de dispositivos.
 
 ## Leia em sequência
 

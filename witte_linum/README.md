@@ -8,8 +8,10 @@ graphics, check that the root thread actually received external memory.
 
 ## Prepare the bench
 
-Keep `ulmk`, `ulmk_boards` and `ulmk_apps` side by side. Use Python 3
-and Docker for the build. On the host, connect [J-Link over SWD](jlink/README.md)
+Keep `ulmk` and `ulmk_boards` side by side. Add `ulmk_apps` for graphics
+and silicon cases. Use Python 3 and Docker for the build. These are bench
+instructions; physical validation of the migration is pending.
+On the host, connect [J-Link over SWD](jlink/README.md)
 and install SEGGER tools plus `arm-none-eabi-objcopy` and `arm-none-eabi-nm`.
 The console is **RTT channel 0**, not USART1. Review the
 [dependency setup](deps/README.md) before fetching the headers and RTT.
@@ -66,15 +68,16 @@ distinguishes three failures:
 | `(probe)` | [Readiness check](board_sdram.c) after mapping |
 
 `SDRAM: PASS` is a startup check, not a full memory test. With the panel
-attached, try the portable roots from `ulmk_apps` separately:
+attached, try the graphics examples from `ulmk_apps` separately:
 
 ```bash
 build_linum display_hello && "$CAP" "$ELF" 'display_hello: PASS' 5
 build_linum display_touch && "$CAP" "$ELF" 'press' 10
 ```
 
-The first presents a blue frame through `/dev/disp0`. Touch during the
-second run to see `press` and `release` from `/dev/input0`. For the LVGL
+The first uses `BOARD_PANEL_DISPLAY` for a blue frame. The second uses
+`BOARD_PANEL_TOUCH` without the display or backlight; touch and release
+the panel to see `press` and `release`. For the LVGL
 9.5 DIRECT dual-buffer benchmark, initialize the **apps** submodule:
 
 ```bash
@@ -98,7 +101,7 @@ of a waveform.
 | `board_pwm_buzzer` | `PWM buzzer` and a 2 kHz tone alternating on/off every 250 ms |
 | `board_can_loopback` | `tx id=123` then `rx id=123` on a [connected test bus](../docs/en/user-guide/index.md) |
 | `board_qspi_jedec` | `QSPI JEDEC:` and `QSPI: PASS`; `TC OK` alone means an unrecognized ID |
-| `board_touch_xy` | `probe ret=`, `waiting for touch...`, then `touch x=` on contact |
+| `board_touch_xy` | `waiting for touch...`, then `touch x=` on contact |
 
 ```bash
 build_linum board_qspi_jedec && "$CAP" "$ELF" 'QSPI: PASS' 5
@@ -115,6 +118,9 @@ build_linum silicon_e2e && "$BOARD/scripts/hil-silicon-e2e.sh" "$ELF"
 build_linum silicon_device_manager &&
     "$BOARD/scripts/hil-silicon-device-manager.sh" "$ELF"
 ```
+
+`silicon_device_manager` runs the generic component with simulated servers,
+not the panel drivers. Use the graphics examples to check real hardware.
 
 If LD1 blinks but RTT is empty, stop other probe clients, check the
 `_SEGGER_RTT` symbol against the flashed image and retry the short

@@ -16,7 +16,7 @@ For a different project, set `APP` to **one** name below. Run on the host
 from `ulmk` with the [dependencies](../deps/README.md) installed. The
 build reuses the same output path. Only run the flash step on a dedicated
 kit with [TAS running](../scripts/README-openocd.md): it replaces PFlash
-and may stop other OpenOCD sessions.
+and requires exclusive probe access.
 
 ```bash
 BOARD=../ulmk_boards/tc275_lite
@@ -47,11 +47,10 @@ components discoverable. Keep multi-image profiles under [amp](../amp/dual_ulmk/
 | [board_irq_attach_blinky](board_irq_attach_blinky/src/root_thread.c) | UP only. Look for `attach ok` and increasing `heartbeat hits=`. STM1 CMP0 rearms at about 5 Hz; the awakened thread changes the LEDs. |
 | [freertos_blinky](freertos_blinky/src/root_thread.c) and [freertos_sem_demo](freertos_sem_demo/src/root_thread.c) | The `freertos` userspace compatibility layer runs tasks on ulmk, not a second RTOS. Check alternating LEDs or `Task A` and `Task B got sem`. |
 
-**Reading the I2C grid:** address zero is blank. For `0x01` through
-`0x7f`, a hex address means ACK and `--` means a failed probe such as
-NACK. The first timeout marks the remaining cells `TO` without probing
-them. `found 0 device(s)` can be a valid empty-bus result; a row of `TO`
-does not prove that no devices are present.
+**Reading the I2C grid:** zero is blank; a hex address means ACK and `--`
+means NACK. `TO` marks a timeout, `!!` another error and `..` an untested
+address after the scan stopped. Check for `scan incomplete` before interpreting
+`found 0 device(s)` as an empty bus. A positive test needs a known slave.
 
 **Choosing an interrupt:** for edges use `gpio_subscribe()` on a pin in
 the [ERU table](../drivers/gpio/src/server.c), e.g. P00.4 (channel 2,
@@ -61,20 +60,23 @@ and returns `true` for kernel acknowledgment and notification. Never
 call LED IPC in that callback. [board.cmake](../board.cmake) enables
 `ULMK_CONFIG_IRQ_ATTACH` by default; disabling it yields `ENOTSUP`.
 
-## Compare the same peripheral through a device path
+## Migrate the four Device Manager demos
 
-Keep the kit and input unchanged. Build the matching `_dm` component
-as a **separate** image. Its root registers an adapter through
-[board_devices.c](../board_devices.c); portable clients use `ulmk_open`
-and the class APIs over `ulmk_read`, `ulmk_write` or `ulmk_ioctl`.
-Class headers come from `ulmk_apps/ulmk_device_classes`.
+Remove the `_dm` suffix from the saved selection and build one native
+component per image. Remove the adapter, registry lookup and class handle
+from your root. Check `board_services_start(info)` once, then start optional
+drivers there. Do not start GPIO twice. A failed startup can leave servers
+running: stop dependent work instead of retrying in place.
 
-| Component | Path | Comparison |
-|---|---|---|
-| [board_adc_pot_dm](board_adc_pot_dm/src/root_thread.c) | `/dev/adc0` | Compare `ulmk_adc_read()` with `adc_read()` for channel 0. |
-| [board_pwm_led_dm](board_pwm_led_dm/src/root_thread.c) | `/dev/pwm0` | The root calls `pwm_dm_bind_hw()` after opening, before configuring both channels. |
-| [board_can_loopback_dm](board_can_loopback_dm/src/root_thread.c) | `/dev/can0` | Compare the echoed frame. |
-| [gpio_led_notify_dm](gpio_led_notify_dm/src/root_thread.c) | `/dev/gpio0` | The button still needs a press; the LED API stays board-specific. |
+| Select now | Startup and native calls |
+|---|---|
+| `board_adc_pot` | `adc_init(0u)`, `adc_config(0u)`, then `adc_read(0u, &raw)`. Use `raw` only on success. |
+| `board_pwm_led` | `pwm_init(0u)` starts the server. Use `pwm_config`, `pwm_enable` and `pwm_set_duty` in thousandths. No separate hardware bind. |
+| `board_can_loopback` | `can_init(0u, 500000u, 1)`, then `can_send` and `can_recv` with `can_frame_t`. Compare ID, DLC and payload. |
+| `gpio_led_notify` | Use the existing GPIO service with `gpio_config` and `gpio_get`. Press the button to test the change. |
+
+The [driver guide](../drivers/README.md) shows how to check the server ID and
+the operation status separately. No device class headers are needed.
 
 ## One kernel on three cores
 
@@ -93,7 +95,8 @@ python3 tools/dev.py build --board "$BOARD" --clean --enable-smp \
   `CPU1 decoded seq` and check both LEDs.
 - [smp_tps_pwm](smp_tps_pwm/src/root_thread.c): turn the pot. CPU0 and
   CPU1 request samples at 10 Hz from the CPU2 server and drive
-  complementary PWM outputs.
+  complementary PWM outputs. An ADC error holds the previous duty;
+  a zero sample is valid.
 
 In SMP, CPU1 owns STM1 for its tick. Do not combine it with the UP attach
 example. For automated captures use the [HIL guide](../scripts/README.md).

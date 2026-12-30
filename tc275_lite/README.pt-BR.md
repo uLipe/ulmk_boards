@@ -11,15 +11,16 @@ barramento CAN externo desconectado. A cada par de linhas do console
 você pode conferir os dados, mesmo se perder a mensagem de abertura.
 
 Neste kit, o serviço de console em espaço de usuário envia o banner pelo
-driver ASCLIN assim que inicia. O kernel não escreve na UART. O banner
-não ocupa espaço no log em RAM usado nos testes em hardware.
+driver ASCLIN antes da primeira mensagem da aplicação. O banner completo
+vem ativado por padrão, inclusive nos hosts AMP com `ULMK_CONFIG_DEBUG_PRINTK=0`.
+O kernel não escreve na UART. O banner não ocupa espaço no log em RAM
+usado nos testes em hardware.
 
 ## Compilar uma aplicação
 
-1. Mantenha `ulmk`, `ulmk_apps` e `ulmk_boards` lado a lado. O kernel
-   fornece `tools/dev.py`; `ulmk_apps` fornece os headers das classes de
-   dispositivo. Use Python 3 e Docker no host. A compilação ocorre no
-   contêiner de desenvolvimento do ulmk e dispensa USB.
+1. Mantenha `ulmk` e `ulmk_boards` lado a lado. Use Python 3 e Docker no
+   host. O build desta demo nativa no contêiner dispensa USB e `ulmk_apps`.
+   Acrescente `ulmk_apps` para FreeRTOS e testes de silício.
 2. [Instale os headers TC27D](deps/README.pt-BR.md) uma vez neste checkout da placa.
 3. Na **raiz de `ulmk`**, no host, execute:
 
@@ -38,8 +39,8 @@ fornece a única `ROOT_THREAD`. Por padrão a imagem roda na CPU0 (UP).
 ## Gravar e conferir o eco
 
 **A gravação substitui a aplicação na PFlash.** Use uma sessão dedicada
-no host Linux x86-64. O script de gravação pode encerrar outros processos
-OpenOCD. Conecte apenas este kit, [instale as ferramentas e inicie o TAS](scripts/README-openocd.pt-BR.md)
+no host Linux x86-64. O script recusa uma sessão OpenOCD ativa.
+Conecte apenas este kit, [instale as ferramentas e inicie o TAS](scripts/README-openocd.pt-BR.md)
 em outro terminal. Feche os depuradores e monitores seriais.
 
 No terminal da compilação, identifique a VCOM USB do kit (interface 01).
@@ -80,7 +81,7 @@ Está seguindo os tutoriais comuns às placas? Continue com [primeiro boot e tem
 | Seu objetivo | Por onde começar |
 |---|---|
 | Alterar o exemplo ou usar outro periférico | [Componentes, pinagem e saídas esperadas](components/README.pt-BR.md) |
-| Escrever um cliente ou portar uma aplicação | [Iniciar um driver e acompanhar o IPC](drivers/README.pt-BR.md) · [Registro de dispositivos](board_devices.c) |
+| Escrever um cliente ou portar uma aplicação | [Iniciar um driver e acompanhar o IPC](drivers/README.pt-BR.md) · [Migração para IPC nativo](components/README.pt-BR.md#migre-as-quatro-demos-do-device-manager) |
 | Manter o BSP | [Memória, clocks e permissões](drivers/README.pt-BR.md#referência-de-hardware) · [Integração da iLLD](deps/README.pt-BR.md) · [Manual do kit](https://www.infineon.com/assets/row/public/documents/10/44/infineon-aurix-tc275-lite-kit-usermanual-en.pdf) |
 | Investigar o boot ou a depuração | [Diagnóstico no host](scripts/README-openocd.pt-BR.md) · [Alvos OpenOCD](openocd/README.pt-BR.md) · [Manutenção dos patches](openocd/patches/README.pt-BR.md) |
 | Validar uma imagem ou comparar latências | [Suíte UP/SMP em silício, placa e benchmarks](scripts/README.pt-BR.md) |

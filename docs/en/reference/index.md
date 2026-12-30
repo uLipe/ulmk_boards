@@ -11,7 +11,6 @@ Paths in commands start at `ulmk/`. Links here point to files in
 |---|---|---|
 | `../ulmk_boards/tc275_lite` | `../build/ulipe-tricore-tc275_lite/ulmk` | [TriCore, container](../../../tc275_lite/board.cmake) |
 | `../ulmk_boards/witte_linum` | `../build/ulipe-arm-witte_linum/ulmk` | [Arm, container](../../../witte_linum/board.cmake) |
-| `../ulmk_boards/esp32p4_ev_function` | `../build/ulipe-riscv-esp32p4_ev_function/ulmk` | [RISC-V, host with ESP-IDF](../../../esp32p4_ev_function/board.cmake) |
 
 | `python3 tools/dev.py build` option | Effect |
 |---|---|
@@ -19,7 +18,7 @@ Paths in commands start at `ulmk/`. Links here point to files in
 | `--clean` | Recreates this board's build directory, including its previous ELF |
 | `--no-components` | Ignores `.ulmk/components.conf` |
 | `--component NAME` | Adds a component and its dependencies; choose only one `ROOT_THREAD` |
-| `--enable-smp` | Enables shared-kernel multicore execution on TC275 or P4; distinct from separate TC275 images |
+| `--enable-smp` | Enables shared-kernel multicore execution on TC275; distinct from separate TC275 images |
 
 ## Programming and capture
 
@@ -31,7 +30,6 @@ with `"$ELF" 'pattern' seconds`. It programs the target by default.
 |---|---|---|
 | [TC275](../../../tc275_lite/README.md) | [Serial timeout](../../../tc275_lite/scripts/hil-serial-capture.sh) | `ULMK_HIL_SERIAL`, `ULMK_HIL_SERIAL_BAUD=115200`, TAS and patched OpenOCD |
 | [Linum](../../../witte_linum/README.md) | [RTT snapshot after settling](../../../witte_linum/scripts/hil-rtt-capture.sh) | J-Link, `ULMK_NM`, `ULMK_OBJCOPY`; ST-Link for standalone flash/debug only |
-| [P4](../../../esp32p4_ev_function/README.md) | [Serial timeout](../../../esp32p4_ev_function/scripts/hil-serial-capture.sh) | `ULMK_HIL_SERIAL`, `ULMK_HIL_CONSOLE`, `ULMK_HIL_BAUD=115200`, `ULMK_HIL_FLASH_BAUD=460800` |
 
 Run one capture at a time. A named `hil-silicon-*.sh` wrapper needs the
 ELF of its matching `silicon_*` application. For example, after setting
@@ -49,16 +47,26 @@ manages its own builds.
 
 ## Locate a service
 
-| Kit | Console | Registration | Hardware examples |
+| Kit | Console | Startup | Native API and examples |
 |---|---|---|---|
-| TC275 | [ASCLIN0](../../../tc275_lite/board_console.c) | [CAN, PWM, ADC, GPIO](../../../tc275_lite/board_devices.c) | [Components](../../../tc275_lite/components/README.md) |
-| Linum | [RTT channel 0](../../../witte_linum/board_console.c) | [Display and input](../../../witte_linum/board_devices.c) | [Drivers and pinout](../../../witte_linum/drivers/README.md) |
-| P4 | [UART0 service](../../../esp32p4_ev_function/board_services.c) | [Display and input](../../../esp32p4_ev_function/board_devices.c) | [Drivers and buses](../../../esp32p4_ev_function/drivers/README.md) |
+| TC275 | [ASCLIN0](../../../tc275_lite/board_console.c) | [Services](../../../tc275_lite/board_services.c) | [Drivers](../../../tc275_lite/drivers/README.md) · [Demos](../../../tc275_lite/components/README.md) |
+| Linum | [RTT channel 0](../../../witte_linum/board_console.c) | [Services](../../../witte_linum/board_services.c) | [Drivers and pinout](../../../witte_linum/drivers/README.md) |
 
-`/dev/disp0` and `/dev/input0` are device-manager names in firmware,
-not host files. `display_hello`, `display_touch`, `lvgl_benchmark` and
-the `silicon_*` applications come from `ulmk_apps`. The LVGL benchmark
-uses its `deps/lvgl` submodule.
+## Migrate an existing build
+
+- Remove `board_devices` registration, class dependencies and adapter threads.
+  There is no BSP switch to restore `/dev` access. Start the required servers
+  from the root and use public driver clients. Update saved component names
+  and rebuild cleanly. `display_hello`, `display_touch`, `lvgl_benchmark`
+  and `silicon_*` come from `ulmk_apps`; LVGL uses its `deps/lvgl` submodule.
+- The generic `ulmk_device_manager` and `ulmk_device_classes` remain independent.
+  `silicon_device_manager` supplies simulated echo, display and input servers.
+  Even on a kit, this case tests the protocol, not physical drivers.
+- ESP32-P4 is retired. For historical reproduction use separate checkouts of
+  `ulmk` at `86c5d77`, `ulmk_boards` at `51b7baf` and `ulmk_apps` at `7d19f3c`.
+  Boot panicked before the root in UP and SMP. The SPI UP user RAM size
+  (21,376 bytes) did not fit one NAPOT PMP region. Recheck the layout and
+  protection before any return; these revisions are not a working HIL baseline.
 
 Next: [Choose a kit](../../../README.md) or [repeat the loopback experiment](../user-guide/index.md).
 

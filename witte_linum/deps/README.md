@@ -10,17 +10,16 @@ From `ulmk/`, with Git and network access, run:
 ../ulmk_boards/witte_linum/deps/fetch.sh
 ```
 
-Review the destinations first. [fetch.sh](fetch.sh) keeps directories
-containing a `.git` directory without updating or checking their revision.
-It removes and recreates other destinations with these names. Preserve
-local changes or manually installed copies before running it.
+[fetch.sh](fetch.sh) checks existing Git checkouts against the tags below.
+It stops on a missing tag or a different commit without deleting local files.
+It does not verify uncommitted edits. Use clean checkouts for measurements.
 
 | Destination | Source revision on a fresh fetch | Required file |
 |---|---|---|
 | `cmsis_device_h7` | ST `v1.10.7` | `Include/stm32h753xx.h` |
 | `cmsis_core` | ST `v5.9.0` | `Core/Include/core_cm7.h` |
 | `stm32h7xx_hal_driver` | ST `v1.11.6` | `Inc/stm32h7xx_ll_gpio.h` |
-| `rtt` | SEGGER RTT default branch, unpinned | `RTT/SEGGER_RTT.c` |
+| `rtt` | SEGGER RTT `V8.58.0` | `RTT/SEGGER_RTT.c` |
 
 ## What gets linked
 
@@ -29,7 +28,10 @@ STM32 LL inline functions. [board_ll.h](board_ll.h) collects the headers;
 [board.cmake](../board.cmake) selects `STM32H753xx` and `RTT_USE_ASM=0`.
 No Cube HAL `.c` files or `HAL_*` runtime are linked. Clock setup lives
 in [board_init.c](../board_init.c); controllers without LL coverage, such
-as [FDCAN](../drivers/can/src/server.c), use CMSIS definitions directly.
+as [FDCAN](../drivers/can/src/hardware.c), use CMSIS definitions directly.
+The [USART1 backend](../drivers/uart/src/hardware.c) uses LL for the FIFO
+and baud rate, but CMSIS for direction and event selection. Those LL helpers
+use exclusive accesses on Device memory. Only the server writes CR1.
 
 [rtt.cmake](rtt.cmake) does compile `SEGGER_RTT.c`. The local
 [configuration](SEGGER_RTT_Conf.h) sets 4096 bytes upstream and 64 bytes

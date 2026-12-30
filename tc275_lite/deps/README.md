@@ -51,8 +51,9 @@ leaves linker symbols to ulmk. Keep these settings consistent with
   `IFX_INLINE` helpers. Full `IfxPort.c`, `IfxAsclin.c` and `IfxI2c.c`
   paths can reach `mfcr` through watchdog helpers and trap at
   `ULMK_PRIV_DRIVER`.
-- [illd.cmake](illd.cmake) adds the include paths and selects available
-  pin-map sources and `IfxScuEru.c`. Check that list and the privilege
+- [illd.cmake](illd.cmake) requires `IfxScuEru.c` for ERU routing. The
+  BSP supplies the pin assignments; installing extra iLLD pin tables does
+  not change the set of sources. Check the privilege
   requirements of any new dependency when updating iLLD. Then repeat
   the [board checks](../scripts/README.md), including unrelated peripherals
   that share the clock setup.

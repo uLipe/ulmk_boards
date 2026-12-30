@@ -11,7 +11,6 @@ de `ulmk_boards`. Cada linha seleciona um alvo físico, não um simulador.
 |---|---|---|
 | `../ulmk_boards/tc275_lite` | `../build/ulipe-tricore-tc275_lite/ulmk` | [TriCore, contêiner](../../../tc275_lite/board.cmake) |
 | `../ulmk_boards/witte_linum` | `../build/ulipe-arm-witte_linum/ulmk` | [Arm, contêiner](../../../witte_linum/board.cmake) |
-| `../ulmk_boards/esp32p4_ev_function` | `../build/ulipe-riscv-esp32p4_ev_function/ulmk` | [RISC-V, host com ESP-IDF](../../../esp32p4_ev_function/board.cmake) |
 
 | Opção de `python3 tools/dev.py build` | Efeito |
 |---|---|
@@ -19,7 +18,7 @@ de `ulmk_boards`. Cada linha seleciona um alvo físico, não um simulador.
 | `--clean` | Recria o diretório de build da placa, substituindo também o ELF anterior |
 | `--no-components` | Ignora `.ulmk/components.conf` |
 | `--component NAME` | Inclui um componente e suas dependências; selecione um único `ROOT_THREAD` |
-| `--enable-smp` | Habilita vários núcleos com o mesmo kernel no TC275 ou P4; difere das imagens independentes do TC275 |
+| `--enable-smp` | Habilita vários núcleos com o mesmo kernel no TC275; difere das imagens independentes do TC275 |
 
 ## Gravação e captura
 
@@ -31,7 +30,6 @@ script de captura com `"$ELF" 'padrão' segundos`. Por padrão, ele já grava o 
 |---|---|---|
 | [TC275](../../../tc275_lite/README.pt-BR.md) | [Prazo de leitura da serial](../../../tc275_lite/scripts/hil-serial-capture.sh) | `ULMK_HIL_SERIAL`, `ULMK_HIL_SERIAL_BAUD=115200`, TAS e OpenOCD com patches |
 | [Linum](../../../witte_linum/README.pt-BR.md) | [Leitura do RTT após a espera](../../../witte_linum/scripts/hil-rtt-capture.sh) | J-Link, `ULMK_NM`, `ULMK_OBJCOPY`; ST-Link só para gravação ou depuração avulsa |
-| [P4](../../../esp32p4_ev_function/README.pt-BR.md) | [Prazo de leitura da serial](../../../esp32p4_ev_function/scripts/hil-serial-capture.sh) | `ULMK_HIL_SERIAL`, `ULMK_HIL_CONSOLE`, `ULMK_HIL_BAUD=115200`, `ULMK_HIL_FLASH_BAUD=460800` |
 
 Faça uma captura por vez. Cada script `hil-silicon-*.sh` precisa do ELF
 da aplicação `silicon_*` correspondente. Por exemplo, depois de definir as
@@ -49,16 +47,28 @@ cuida das próprias compilações.
 
 ## Onde encontrar cada serviço
 
-| Kit | Console | Registro | Exemplos de hardware |
+| Kit | Console | Partida | API nativa e exemplos |
 |---|---|---|---|
-| TC275 | [ASCLIN0](../../../tc275_lite/board_console.c) | [CAN, PWM, ADC e GPIO](../../../tc275_lite/board_devices.c) | [Componentes](../../../tc275_lite/components/README.pt-BR.md) |
-| Linum | [RTT no canal 0](../../../witte_linum/board_console.c) | [Tela e entrada](../../../witte_linum/board_devices.c) | [Drivers e pinagem](../../../witte_linum/drivers/README.pt-BR.md) |
-| P4 | [Serviço da UART0](../../../esp32p4_ev_function/board_services.c) | [Tela e entrada](../../../esp32p4_ev_function/board_devices.c) | [Drivers e barramentos](../../../esp32p4_ev_function/drivers/README.pt-BR.md) |
+| TC275 | [ASCLIN0](../../../tc275_lite/board_console.c) | [Serviços](../../../tc275_lite/board_services.c) | [Drivers](../../../tc275_lite/drivers/README.pt-BR.md) · [Demos](../../../tc275_lite/components/README.pt-BR.md) |
+| Linum | [RTT no canal 0](../../../witte_linum/board_console.c) | [Serviços](../../../witte_linum/board_services.c) | [Drivers e pinagem](../../../witte_linum/drivers/README.pt-BR.md) |
 
-`/dev/disp0` e `/dev/input0` são nomes do gerenciador de dispositivos no
-firmware, não arquivos do host. `display_hello`, `display_touch`,
-`lvgl_benchmark` e as aplicações `silicon_*` vêm de `ulmk_apps`. O benchmark
-do LVGL usa o submódulo `deps/lvgl` desse repositório.
+## Migre uma configuração existente
+
+- Retire o registro de `board_devices`, as dependências de classes e as threads
+  adaptadoras. Não há opção no BSP para restaurar o acesso por `/dev`. Inicie
+  os servidores necessários na raiz e use os clientes públicos dos drivers.
+  Atualize os nomes de componentes salvos e faça um build limpo. `display_hello`,
+  `display_touch`, `lvgl_benchmark` e `silicon_*` vêm de `ulmk_apps`; o LVGL usa
+  o submódulo `deps/lvgl` desse repositório.
+- `ulmk_device_manager` e `ulmk_device_classes` continuam independentes.
+  `silicon_device_manager` fornece servidores simulados de eco, tela e entrada.
+  Mesmo no kit, esse caso testa o protocolo, não os drivers físicos.
+- A ESP32-P4 foi retirada. Para reproduzir o cenário histórico em checkouts
+  separados, use `ulmk` em `86c5d77`, `ulmk_boards` em `51b7baf` e `ulmk_apps`
+  em `7d19f3c`. Havia panic antes da raiz em UP e SMP. O tamanho da RAM de
+  usuário do SPI UP (21.376 bytes) não era representável por uma única região
+  PMP NAPOT. Revise o layout e a proteção antes de qualquer retorno; essas
+  revisões não são uma referência de HIL funcional.
 
 A seguir: [Escolha o kit](../../../README.pt-BR.md) ou [repita o experimento de loopback](../user-guide/index.md).
 

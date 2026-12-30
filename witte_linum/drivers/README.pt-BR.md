@@ -25,8 +25,9 @@ para RAM de usuário.
 
 A [verificação na partida](../board_init.c) registra `0x53444F4B` em caso
 de sucesso ou `0x53444641` em caso de falha. A [verificação em espaço de usuário](../board_sdram.c)
-reescreve as duas primeiras palavras: faça isso antes que um framebuffer
-ocupe esses endereços.
+sobrescreve temporariamente duas palavras, limpa e invalida o cache, confere
+o padrão e restaura as palavras. Faça isso antes de desenhar, nunca em um
+buffer ativo.
 
 ## Escolha o controlador
 
@@ -40,35 +41,51 @@ ocupe esses endereços.
 
 ## Compartilhe o DMA sem compartilhar os registradores
 
-O [serviço de DMA](dma/src/server.c) controla DMA1 e DMAMUX com uma thread
-por canal de transferência. Os dados são copiados na entrada e na saída
-por IPC. O [ADC](adc/src/server.c) usa o canal 0 para uma conversão avulsa
-de dois bytes; `adc_scan_all` faz dez leituras. O [driver de I2C3](i2c/src/server.c)
-usa os canais 1 e 2 para TX e RX, além da interrupção de evento. Ambos
-inicializam o DMA em suas rotinas de partida, chamadas pela thread raiz.
+Um [servidor de DMA](dma/src/server.c) mapeia DMA1 e DMAMUX1 como recursos
+separados. Mantém um dono por canal e copia dados por IPC. Cada buffer ocupa
+uma linha de cache própria de 32 bytes. ARM inicia a transferência; WAIT
+inicia o prazo do cliente em milissegundos e consome a conclusão, inclusive
+se a IRQ chegou antes de WAIT. Não reutilize um canal armado.
+
+O [ADC](adc/src/server.c) usa o canal 0 para uma conversão de dois bytes.
+O [backend de I2C3](i2c/src/hardware.c) usa os canais 1 e 2 para TX e RX.
+Confere STOP e erros separadamente da conclusão do DMA. O I2C admite 100
+e 400 kHz; a configuração do toque usa 400 kHz.
 
 O [driver de toque](touch/src/server.c) usa o FT5446 em `0x38` no I2C3
 (PH7/PH8, 400 kHz). O próprio servidor mapeia EXTI e SYSCFG para tratar
 a interrupção ativa em nível baixo de PH9 na EXTI9. Não é preciso assinar
 um evento genérico de GPIO.
 
+## Inicie só os serviços necessários do painel
+
+Na raiz, chame [board_panel_init](../board_services.h) **no lugar de**
+`board_services_init`. Passe `BOARD_PANEL_DISPLAY`, `BOARD_PANEL_TOUCH` ou
+a combinação com `|`. Confira `ULMK_OK` antes de iniciar os consumidores.
+Não repita uma partida parcial. O [código de partida](../board_services.c)
+compartilha console, timer e pinmux, sem inicializar os LEDs da placa.
+
+- Toque: inicie DMA e I2C, verifique o FT5446 e só então inicie o toque.
+  Dispensa SDRAM, tela e luz de fundo. [board_touch_xy](../components/board_touch_xy/src/root_thread.c)
+  confere `touch_wait` e `touch_read_xy` antes de imprimir coordenadas.
+  Em [touch_poll](touch/include/touch.h), `1` indica toque com coordenadas
+  válidas, `0` indica que o dedo saiu e um valor negativo indica erro.
+- Tela: confira o recurso de SDRAM do boot, inicie o LTDC, ligue a tela
+  com `display_on(1)` e habilite o PWM da luz de fundo. Isso não inicia o toque.
+
 ## Apresente um quadro
 
-[board_devices_register](../board_devices.c) inicia a tela, mapeia a SDRAM
-para a raiz, registra [display_dm](display_dm/src/server.c), ajusta a luz
-de fundo e inicia o I2C antes do toque e de [touch_dm](touch_dm/src/server.c).
-Os nomes dos dispositivos são `/dev/disp0` e `/dev/input0`.
-
-Os mapeamentos valem por thread. Uma thread que desenha precisa de
-`ULMK_CAP_MAP_SHARED` e deve chamar `board_devices_map_fb()` antes de
-acessar os pixels. Use `ULMK_MMAP_SHARED` com atributos de memória Normal,
-não Device. Dois quadros RGB565 de 1024×600 ocupam `0x258000` bytes. O
+Chame [display_fb_base()](display/include/display.h) uma vez na thread que
+desenha, com `ULMK_CAP_MAP_SHARED`. Pare se receber `NULL`. `display_fb(0u)`
+e `display_fb(1u)` retornam endereços, não permissões de acesso à memória.
+Dois quadros RGB565 de 1024×600 ocupam `0x258000` bytes. O
 pool de 5 MiB do LVGL começa logo depois deles, conforme [board_config.h](../board_config.h).
 
-O [servidor LTDC](display/src/server.c) atende `display_write` e
-`display_flip`. Ele programa o endereço no registrador sombra, solicita a
-recarga no intervalo de apagamento vertical e bloqueia até a interrupção
-de linha. Se a luz de fundo acender mas a tela não atualizar, confira
-separadamente o mapeamento e a notificação de recarga.
+Use `display_present(fb)` para o quadro inteiro. Para atualizações parciais,
+passe elementos `struct display_rect` a `display_present_rects(fb, rects, count)`.
+O [cliente](display/src/client.c) envia a geometria na mensagem, não um ponteiro
+para a lista. O [servidor LTDC](display/src/server.c) cuida da manutenção de cache
+e sincroniza a troca com o apagamento vertical. Confira o retorno antes de
+reutilizar o buffer. A luz de fundo acesa não comprova que houve recarga.
 
 A seguir: [Acompanhe o pedido de identificação da flash](../../docs/pt-BR/developer-guide/index.md).
