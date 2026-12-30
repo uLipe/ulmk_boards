@@ -25,8 +25,7 @@ int can_send(uint8_t n, const can_frame_t *frame)
 	if (rc != ULMK_OK) {
 		return rc;
 	}
-	g_can_last_diag = msg.words[1];
-	return (int)(int32_t)msg.words[0];
+	return can_status(&msg, &g_can_last_diag);
 }
 
 int can_recv(uint8_t n, can_frame_t *frame)
@@ -41,7 +40,7 @@ int can_recv(uint8_t n, can_frame_t *frame)
 	if (rc != ULMK_OK) {
 		return rc;
 	}
-	rc = (int)(int32_t)msg.words[0];
+	rc = can_status(&msg, NULL);
 	if (rc == ULMK_OK) {
 		can_unpack_recv(&msg, frame);
 	}

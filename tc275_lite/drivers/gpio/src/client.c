@@ -3,73 +3,42 @@
 #include <stdint.h>
 #include "gpio_internal.h"
 
-static int gpio_call(uint8_t n, ulmk_msg_t *msg)
+static int gpio_call(uint8_t n, ulmk_msg_t *msg, int *level)
 {
-	if (n >= GPIO_MAX || g_gpio_eps[n] == ULMK_EP_INVALID)
+	int rc;
+
+	if (n >= GPIO_MAX || g_gpio_eps[n] == ULMK_EP_INVALID) {
 		return ULMK_ESRCH;
-	return ulmk_ep_call(g_gpio_eps[n], msg);
+	}
+	rc = ulmk_ep_call(g_gpio_eps[n], msg);
+	return rc == ULMK_OK ? gpio_status(msg, level) : rc;
 }
 
 int gpio_config(uint8_t n, uint16_t pin, uint32_t dir, uint32_t pull)
 {
-	ulmk_msg_t msg;
-	int rc;
+	ulmk_msg_t msg = gpio_pack(GPIO_MSG_CONFIG, pin, dir, pull, 0u);
 
-	msg.label    = GPIO_MSG_CONFIG;
-	msg.words[0] = pin;
-	msg.words[1] = dir;
-	msg.words[2] = pull;
-	msg.words[3] = 0u;
-	rc = gpio_call(n, &msg);
-	if (rc != ULMK_OK)
-		return rc;
-	return (int)(int32_t)msg.words[0];
+	return gpio_call(n, &msg, NULL);
 }
 
 int gpio_set(uint8_t n, uint16_t pin, int value)
 {
-	ulmk_msg_t msg;
-	int rc;
+	ulmk_msg_t msg = gpio_pack(GPIO_MSG_SET, pin, value, 0u, 0u);
 
-	msg.label    = GPIO_MSG_SET;
-	msg.words[0] = pin;
-	msg.words[1] = (uint32_t)value;
-	rc = gpio_call(n, &msg);
-	if (rc != ULMK_OK)
-		return rc;
-	return (int)(int32_t)msg.words[0];
+	return gpio_call(n, &msg, NULL);
 }
 
 int gpio_get(uint8_t n, uint16_t pin, int *value)
 {
-	ulmk_msg_t msg;
-	int rc;
+	ulmk_msg_t msg = gpio_pack(GPIO_MSG_GET, pin, 0u, 0u, 0u);
 
-	msg.label    = GPIO_MSG_GET;
-	msg.words[0] = pin;
-	rc = gpio_call(n, &msg);
-	if (rc != ULMK_OK)
-		return rc;
-	if ((int)(int32_t)msg.words[0] != ULMK_OK)
-		return (int)(int32_t)msg.words[0];
-	if (value)
-		*value = (int)msg.words[1];
-	return ULMK_OK;
+	return gpio_call(n, &msg, value);
 }
 
 int gpio_subscribe(uint8_t n, uint16_t pin, uint32_t edge,
 		   ulmk_notif_t notif, uint32_t bit)
 {
-	ulmk_msg_t msg;
-	int rc;
+	ulmk_msg_t msg = gpio_pack(GPIO_MSG_SUBSCRIBE, pin, edge, notif, bit);
 
-	msg.label    = GPIO_MSG_SUBSCRIBE;
-	msg.words[0] = pin;
-	msg.words[1] = edge;
-	msg.words[2] = (uint32_t)notif;
-	msg.words[3] = bit;
-	rc = gpio_call(n, &msg);
-	if (rc != ULMK_OK)
-		return rc;
-	return (int)(int32_t)msg.words[0];
+	return gpio_call(n, &msg, NULL);
 }

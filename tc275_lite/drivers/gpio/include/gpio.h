@@ -36,7 +36,9 @@ int gpio_get(uint8_t n, uint16_t pin, int *value);
 
 /*
  * gpio_subscribe — ERU edge notify (non-blocking register).
- * Only pins with an SCU ERU REQ mux; Button1 (P00.7) has none — poll it.
+ * Only pins with an SCU ERU REQ mux; Button1 (P00.7) has none.
+ * A channel may be shared only for the same pin and edge mask. Conflicts
+ * return ULMK_EINVAL and a full table returns ULMK_ENOMEM without rearming.
  */
 int gpio_subscribe(uint8_t n, uint16_t pin, uint32_t edge,
 		   ulmk_notif_t notif, uint32_t bit);

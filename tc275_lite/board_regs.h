@@ -1,31 +1,79 @@
 /* SPDX-License-Identifier: MIT */
-/*
- * tc275_lite/board_regs.h — SCU / flash register offsets for board_init (CPU0).
- */
+/* Private pre-relocation SCU access. Use the TC27D SFR map exclusively. */
 
 #ifndef BOARD_REGS_H
 #define BOARD_REGS_H
 
 #include <stdint.h>
+#include "IfxScu_reg.h"
+#include "IfxScu_bf.h"
 
-#define REG32(a)	(*(volatile uint32_t *)(uintptr_t)(a))
-#define REG16(a)	(*(volatile uint16_t *)(uintptr_t)(a))
+#define SCU_SETTLE_LIMIT	10000u
 
-#define SCU_BASE		0xF0036000u
+enum boot_fault {
+	BOOT_ENDINIT = 1,
+	BOOT_WDT,
+	BOOT_CCU0,
+	BOOT_CCU1,
+	BOOT_XTAL,
+	BOOT_K2,
+	BOOT_VCO,
+	BOOT_FLASH,
+	BOOT_STM0,
+	BOOT_STM1,
+	BOOT_STM2,
+	BOOT_CPU_HALT,
+};
 
-#define SCU_OSCCON		(SCU_BASE + 0x10u)
-#define SCU_PLLCON0		(SCU_BASE + 0x18u)
-#define SCU_PLLCON1		(SCU_BASE + 0x1Cu)
-#define SCU_CCUCON0		(SCU_BASE + 0x60u)
-#define SCU_CCUCON1		(SCU_BASE + 0x64u)
-#define SCU_SYSPLLSTAT		(SCU_BASE + 0x14u)
+/* No runtime or console yet. Keep the reason on this core's stack for OCDS. */
+static __attribute__((noreturn, noinline)) void boot_stop(volatile enum boot_fault reason)
+{
+	for (;;) {
+		(void)reason;
+	}
+}
 
-#define SCU_WDTCPU0_CON0	(SCU_BASE + 0x100u)
-#define SCU_WDTCPU0_CON1	(SCU_BASE + 0x104u)
-#define SCU_WDTS_CON0		(SCU_BASE + 0xF0u)
-#define SCU_WDTS_CON1		(SCU_BASE + 0xF4u)
+#define WAIT_FOR(ready, limit, timeout) do {			\
+	uint32_t remaining = (limit);				\
+	while (!(ready)) {					\
+		if (--remaining == 0u) {				\
+			timeout;				\
+		}						\
+	}							\
+} while (0)
 
-/* PFlash FCON — TC27x PMU0 (iLLD FLASH0_FCON @ 0xF8002014). */
-#define FLASH_FCON		0xF8002014u
+/*
+ * IfxScuWdt_*EndinitInline waits forever on readback. Keep its password
+ * helpers and two full-word writes, but bound the handshake. CPU and Safety
+ * CON0 have identical fields on TC27D. No MMIO bitfield RMW here.
+ */
+static void change_endinit(volatile unsigned int *con0, uint16_t pw, uint32_t set)
+{
+	Ifx_SCU_WDTCPU_CON0 value;
+
+	value.U = *con0;
+	value.B.PW = pw;
+	if (value.B.LCK) {
+		value.B.ENDINIT = 1u;
+		value.B.LCK = 0u;
+		*con0 = value.U;
+		value.B.REL = *con0 >> IFX_SCU_WDTCPU_CON0_REL_OFF;
+	}
+	value.B.ENDINIT = set;
+	value.B.LCK = 1u;
+	*con0 = value.U;
+	WAIT_FOR((*con0 & IFX_SCU_WDTCPU_CON0_ENDINIT_MSK) == set,
+		 SCU_SETTLE_LIMIT, boot_stop(BOOT_ENDINIT));
+}
+
+static inline void cpu_endinit(Ifx_SCU_WDTCPU *wdt, uint16_t pw, uint32_t set)
+{
+	change_endinit(&wdt->CON0.U, pw, set);
+}
+
+static inline void safety_endinit(uint16_t pw, uint32_t set)
+{
+	change_endinit(&MODULE_SCU.WDTS.CON0.U, pw, set);
+}
 
 #endif /* BOARD_REGS_H */

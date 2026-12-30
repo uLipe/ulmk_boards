@@ -10,6 +10,24 @@
 
 extern ulmk_ep_t g_can_eps[CAN_MAX];
 
+static inline void can_pack_status(ulmk_msg_t *reply, int rc)
+{
+	reply->words[0] = (uint32_t)rc;
+}
+
+static inline int can_status(const ulmk_msg_t *reply, uint32_t *diag)
+{
+	if (diag) {
+		*diag = reply->words[1];
+	}
+	return (int32_t)reply->words[0];
+}
+
+static inline void can_pack_diag(ulmk_msg_t *reply, uint32_t diag)
+{
+	reply->words[1] = diag;
+}
+
 static inline uint32_t can_pack_word(const uint8_t *data)
 {
 	return (uint32_t)data[0] | ((uint32_t)data[1] << 8) |

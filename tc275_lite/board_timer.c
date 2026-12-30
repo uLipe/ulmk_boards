@@ -8,23 +8,35 @@
 
 #include <stdint.h>
 #include <ulmk/microkernel.h>
+#include "Ifx_Cfg.h"
+#include "Stm/Std/IfxStm.h"
 #include "board_config.h"
 #include "board_timer.h"
 
-#define STM0_TIM0	(ULMK_DT_STM0_BASE + 0x010u)
+int board_timer_sleep_us_checked(uint32_t us)
+{
+	uint32_t ms = us ? 1u + (us - 1u) / 1000u : 1u;
+	int rc;
+
+	/* One minute fits the timing wheel at the board's 1 kHz tick. */
+	while (ms > 60000u) {
+		rc = ulmk_sleep_ms(60000u);
+		if (rc != ULMK_OK) {
+			return rc;
+		}
+		ms -= 60000u;
+	}
+	return ulmk_sleep_ms(ms);
+}
 
 void board_timer_sleep_us(uint32_t us)
 {
-	uint32_t ms = (us + 999u) / 1000u;
-
-	if (ms == 0u)
-		ms = 1u;
-	(void)ulmk_sleep_ms(ms);
+	(void)board_timer_sleep_us_checked(us);
 }
 
 uint32_t board_timer_now_ticks(void)
 {
-	return *(volatile const uint32_t *)(uintptr_t)STM0_TIM0;
+	return IfxStm_getLower((Ifx_STM *)(uintptr_t)ULMK_DT_STM0_BASE);
 }
 
 uint32_t board_timer_ticks_to_ns(uint32_t dt)
@@ -32,8 +44,9 @@ uint32_t board_timer_ticks_to_ns(uint32_t dt)
 	uint64_t ns;
 
 	ns = ((uint64_t)dt * 1000000000ull) / (uint64_t)ULMK_BOARD_FSTM_HZ;
-	if (ns > 0xFFFFFFFFu)
-		return 0xFFFFFFFFu;
+	if (ns > UINT32_MAX) {
+		return UINT32_MAX;
+	}
 	return (uint32_t)ns;
 }
 
@@ -43,17 +56,21 @@ int board_timer_map_clock(void)
 				 ULMK_DT_STM0_SIZE, ULMK_PERM_READ,
 				 ULMK_MMAP_PERIPH);
 
-	return stm ? ULMK_OK : ULMK_EPERM;
+	return (uintptr_t)stm == ULMK_DT_STM0_BASE ? ULMK_OK : ULMK_EPERM;
 }
 
-ulmk_tid_t board_timer_start(const ulmk_boot_info_t *info)
+int board_timer_init(void)
 {
 	int rc;
-
-	(void)info;
 
 	/* A failed userspace clock map must not disable scheduler sleeps. */
 	rc = board_timer_map_clock();
 	ulmk_tick_start();
-	return rc == ULMK_OK ? ulmk_thread_self() : ULMK_TID_INVALID;
+	return rc;
+}
+
+ulmk_tid_t board_timer_start(const ulmk_boot_info_t *info)
+{
+	(void)info;
+	return board_timer_init() == ULMK_OK ? ulmk_thread_self() : ULMK_TID_INVALID;
 }
