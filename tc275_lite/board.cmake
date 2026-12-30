@@ -5,6 +5,7 @@
 set(UL_BOARD_ARCH "tricore")
 set(UL_BOARD_USES_COMMON 1)
 set(ULMK_BOARD_CPU  "tc27xx")
+set(ULMK_BOARD_HAS_EARLY_WDT ON)
 
 # Sample kit ships irq_attach demos — default ON here (global default is OFF).
 # Override with -DULMK_CONFIG_IRQ_ATTACH=0.  Enabling opens a trusted ISR path

@@ -50,10 +50,8 @@ function(tc275_amp_images host remote smp remote_ulmk)
 	endforeach()
 	target_include_directories(${host} PRIVATE "${bsp}")
 	target_compile_definitions(${host} PRIVATE ULMK_ARCH_NUM_CPU=${cores})
-	# The archive contains the early arch stub first. Link the kit reset hook directly.
 	target_sources(${host} PRIVATE "${port}/boot.c" "${port}/transport.c"
-		"${port}/clock.c" "${bsp}/board_wdt_early.S")
-	target_link_options(${host} PRIVATE -Wl,-u,_ulmk_bmhd)
+		"${port}/clock.c")
 	target_compile_definitions(${remote} PRIVATE ULMK_TRICORE_BOOT_CPU=2)
 	if(remote_ulmk)
 		target_compile_definitions(${host} PRIVATE TC275_REMOTE_ULMK)

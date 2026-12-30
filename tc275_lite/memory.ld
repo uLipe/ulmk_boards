@@ -3,6 +3,9 @@
  */
 /* MEMORY is generated from dts/board.dts. */
 
+/* KEEP alone does not extract the boot header from the board SDK archive. */
+EXTERN(_ulmk_bmhd)
+
 /* CPU0: 24 concurrent yield chains plus BSP services and IRQ entry
  * exhausted 256 CSAs in silicon_pool_exhaust UP. Reserve 272 frames.
  */
