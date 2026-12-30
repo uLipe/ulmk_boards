@@ -70,7 +70,7 @@ loopback and the receive path, not external wiring or termination.
 If there is no output, check the VCOM and baud rate before debugging CAN.
 A transmit line alone does not confirm reception. For errors such as
 `can_send failed`, follow the [root thread](components/board_can_loopback/src/root_thread.c)
-into the [CAN server](drivers/can/src/server.c). The kit uses a userspace
+into the [MultiCAN backend](drivers/can/src/hardware.c). The kit uses a userspace
 [console](board_console.c); [kernel printk](board_printk_stub.c) is silent.
 
 ## Choose the next task

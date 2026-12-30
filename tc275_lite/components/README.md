@@ -40,7 +40,7 @@ and use the [AMP port](../amp/README.md).
 | Component and source | What to do and observe |
 |---|---|
 | [board_blinky](board_blinky/src/root_thread.c) | LED1/2 alternate every 100 ms. Send `help`, `status`, `led1 on`, `led1 off`, `led2 on` or `led2 off`. Look for `led1=` in the status. |
-| [gpio_led_notify](gpio_led_notify/src/root_thread.c) | Press Button1 on P00.7 to swap the LEDs. Despite the name, the app samples the GPIO every 20 ms, sleeping between calls. P00.7 has no ERU input. |
+| [gpio_led_notify](gpio_led_notify/src/root_thread.c) | Press Button1 on P00.7 to swap the LEDs. Despite the name, the app samples `/dev/input0` every 20 ms, sleeping between calls. P00.7 has no ERU input. |
 | [board_adc_pot](board_adc_pot/src/root_thread.c) | Turn the potentiometer on AN0, VADC G0CH0. `pot raw=` changes at about 5 Hz; full scale is 4095 and the voltage estimate uses 3300 mV. |
 | [board_pwm_led](board_pwm_led/src/root_thread.c) | Watch opposite brightness ramps of about 4 s. GTM TOM0 CH12/13 drives active-low P00.5/P00.6 at 1 kHz, duty in thousandths. |
 | [board_can_loopback](board_can_loopback/src/root_thread.c) | Node 0 transmits to node 1, both in LBM. TX P20.8, RX P20.7 and TLE9251 `#NEN` P20.6 low remain configured. `loopback=0` selects the external path and needs a real bus. |
@@ -53,8 +53,8 @@ means NACK. `TO` marks a timeout, `!!` another error and `..` an untested
 address after the scan stopped. Check for `scan incomplete` before interpreting
 `found 0 device(s)` as an empty bus. A positive test needs a known slave.
 
-**Choosing an interrupt:** for edges use `gpio_subscribe()` on a pin in
-the [ERU table](../drivers/gpio/src/server.c), e.g. P00.4 (channel 2,
+**Choosing an interrupt:** for edges use `ulmk_gpio_subscribe()` on a pin in
+the [ERU table](../drivers/gpio/src/hardware.c), e.g. P00.4 (channel 2,
 selection 2). GPIO handles EIFR and `SRC_SCUERU0`. The attach example
 instead uses a trusted supervisor callback. It only services the timer
 and returns `true` for kernel acknowledgment and notification. Never
@@ -73,7 +73,7 @@ failure; do not start a second GPIO server or retry a partial startup.
 | `board_adc_pot` | `adc0` → `/dev/adc0`, `<ulmk/adc.h>` |
 | `board_pwm_led` | `pwm0` → `/dev/pwm0`, `<ulmk/pwm.h>` |
 | `board_can_loopback` | `can0` → `/dev/can0`, `<ulmk/can.h>` |
-| `gpio_led_notify` | `gpio0` → `/dev/gpio0`, `<ulmk/gpio.h>` |
+| `gpio_led_notify` | `input0` → `/dev/input0` (`<ulmk/input.h>`), `gpio0` → `/dev/gpio0` (`<ulmk/gpio.h>`) |
 
 Each consumer checks `ulmk_device_open(path, &dev)` before using the
 [typed IPC client](../drivers/README.md). Opening these PURE devices is

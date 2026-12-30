@@ -30,26 +30,31 @@ and restores the words. Run it before drawing, never on an active buffer.
 
 | Service | Hardware and ownership |
 |---|---|
-| [pinmux](pinmux/src/server.c), [gpio](gpio/src/server.c) | Alternate function, pulls, direction and levels. Active-low green PG2, red PB2, blue PG3. Generic EXTI subscription returns `ULMK_ENOTSUP`. |
-| [uart](uart/src/server.c), [console](../board_console.c) | USART1 remains available. Console messages and kernel diagnostics use [RTT](../board_rtt.c). |
-| [timer](../board_timer.c), [pwm](pwm/src/server.c) | TIM2 measures time at 240 MHz; sleeps round up to milliseconds via SysTick. TIM12 CH1 PH6 drives the backlight, TIM4 CH2 PB7 the buzzer. |
-| [can](can/src/server.c) | FDCAN1 PH13/PH14 and FDCAN2 PB12/PB13 share message RAM. The demo uses two controllers at 500 kbit/s, not internal loopback. |
+| [pinmux](pinmux/src/hardware.c), [gpio](gpio/src/hardware.c) | Alternate function, pulls, direction and levels. Active-low green PG2, red PB2, blue PG3. Generic EXTI subscription returns `ULMK_ENOTSUP`. |
+| [uart](uart/src/hardware.c), [console](../board_console.c) | USART1 remains available. `drain` waits for transmission complete (TC), not just an empty register (TXE). Console messages and kernel diagnostics use [RTT](../board_rtt.c). |
+| [timer](../board_timer.c) | TIM2 measures time at 240 MHz; sleeps round up to milliseconds via SysTick. |
+| [pwm](pwm/src/hardware.c) | TIM12 CH1 PH6 drives the backlight, TIM4 CH2 PB7 the buzzer. Both outputs are active high, with a nominal range of 1 Hz to 120 MHz. |
+| [can](can/src/hardware.c) | FDCAN1 PH13/PH14 and FDCAN2 PB12/PB13 share message RAM. TX confirmation requires TC and TXBTO with TXBRP clear. The demo uses two controllers at 500 kbit/s, not internal loopback. |
 | [qspi](qspi/src/server.c) | W25Q128, PF6–10 and PG6. Hold WP# and HOLD# high in single-line SPI mode. `qspi_cmd_read` and `qspi_read` wait for transfer completion. |
 
 ## Share DMA without sharing registers
 
-One [DMA server](dma/src/server.c) maps DMA1 and DMAMUX1 as separate
+One [DMA server](dma/src/hardware.c) maps DMA1 and DMAMUX1 as separate
 resources. It tracks an owner per slot and copies data through IPC. Each
 buffer occupies its own 32-byte cache line. ARM starts the transfer; WAIT
 starts the caller's timeout in milliseconds and consumes the completion,
 including an IRQ that arrived before WAIT. Do not reuse an armed slot.
 
-[ADC](adc/src/server.c) uses slot 0 for a two-byte conversion. The
-[I2C3 backend](i2c/src/hardware.c) uses slots 1 and 2 for TX and RX. It
-checks STOP and errors separately from DMA completion. I2C supports 100
-and 400 kHz; the touch setup selects 400 kHz.
+[ADC](adc/src/hardware.c) uses slot 0 for a 16-bit conversion on logical
+channels 0–9 and waits up to 100 ms for DMA. `reference_mv = 0` means the
+reference voltage is unknown.
 
-[Touch](touch/src/server.c) uses the FT5446 at `0x38` on I2C3 (PH7/PH8,
+The [I2C3 backend](i2c/src/hardware.c) uses slots 1 and 2 for TX and RX
+at 100 or 400 kHz, up to 16 bytes per phase. It waits up to 10 ms for DMA,
+then up to 5 ms for TC or STOP. A combined read uses SOFTEND for the write,
+a repeated START and AUTOEND for the read.
+
+[Touch](touch/src/hardware.c) uses the FT5446 at `0x38` on I2C3 (PH7/PH8,
 400 kHz). Its own server maps EXTI and SYSCFG to handle the active-low
 PH9 interrupt on EXTI9. A generic GPIO subscription is not needed.
 
@@ -75,8 +80,9 @@ Two 1024×600 RGB565 frames occupy `0x258000` bytes. The 5 MiB LVGL pool
 starts immediately after them, as defined in [board_config.h](../board_config.h).
 
 The SCREEN client presents full frames or dirty rectangles directly to
-the [LTDC server](display/src/server.c). The server handles cache maintenance
-and synchronizes the switch to vertical blanking. Check the return value
-before reusing a buffer. A lit backlight does not prove a successful reload.
+the common SCREEN server started by the [BSP](display/src/server.c). The [LTDC backend](display/src/hardware.c) handles cache maintenance
+and synchronizes the switch to vertical blanking. It waits up to 100 ms
+for the line interrupt. A timeout does not cancel the pending switch:
+stop using both buffers if presentation fails.
 
 Next: [Follow the flash identification request](../../docs/en/developer-guide/index.md).

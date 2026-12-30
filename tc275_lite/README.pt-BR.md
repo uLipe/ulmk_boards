@@ -70,7 +70,7 @@ loopback interno e a recepção, sem validar a fiação ou a terminação extern
 Se não aparecer nada, confira a VCOM e a taxa serial antes de investigar
 o CAN. Uma linha de transmissão sozinha não confirma a recepção. Para
 erros como `can_send failed`, siga a chamada da [thread raiz](components/board_can_loopback/src/root_thread.c)
-até o [servidor CAN](drivers/can/src/server.c). O kit usa um [console](board_console.c)
+até o [backend MultiCAN](drivers/can/src/hardware.c). O kit usa um [console](board_console.c)
 em espaço de usuário; o [printk do kernel](board_printk_stub.c) não produz saída.
 
 ## Escolher o próximo passo

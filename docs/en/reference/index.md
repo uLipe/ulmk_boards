@@ -58,7 +58,9 @@ manages its own builds.
   `REQUIRES ulmk_userspace_drivers`. Keep that sibling next to `ulmk`.
   The default `ULMK_EXTERNAL_COMPONENTS=ulmk_assymetric;ulmk_userspace_drivers`
   permits discovery; the application selects its [device profile](../user-guide/index.md).
-  Native consumers such as the TC275 AMP tests retain their own startup.
+  The bare kernel and its driverless SDK do not require that checkout.
+  `hello_world`, `ping_pong` and the TC275 AMP tests use shared driver
+  sources from that checkout with their own startup and no device registry.
 - Rebuild cleanly. `display_hello`, `display_touch`, `lvgl_benchmark`
   and `silicon_*` come from `ulmk_apps`; LVGL uses its `deps/lvgl` submodule.
 - The optional generic protocol is for custom servers.

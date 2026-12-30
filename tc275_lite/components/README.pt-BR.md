@@ -41,7 +41,7 @@ dos componentes usa `ULMK_CHIP_DIR`. Os ensaios com várias imagens ficam em
 | Componente e código | O que fazer e observar |
 |---|---|
 | [board_blinky](board_blinky/src/root_thread.c) | LED1/2 alternam a cada 100 ms. Envie `help`, `status`, `led1 on`, `led1 off`, `led2 on` ou `led2 off`. Procure `led1=` no estado. |
-| [gpio_led_notify](gpio_led_notify/src/root_thread.c) | Pressione Button1 em P00.7 para inverter os LEDs. Apesar do nome, a aplicação amostra o GPIO a cada 20 ms e dorme entre chamadas. P00.7 não tem entrada ERU. |
+| [gpio_led_notify](gpio_led_notify/src/root_thread.c) | Pressione Button1 em P00.7 para inverter os LEDs. Apesar do nome, a aplicação lê `/dev/input0` a cada 20 ms e dorme entre chamadas. P00.7 não tem entrada ERU. |
 | [board_adc_pot](board_adc_pot/src/root_thread.c) | Gire o potenciômetro em AN0, VADC G0CH0. `pot raw=` varia a cerca de 5 Hz; o fundo de escala é 4095 e a estimativa de tensão usa 3300 mV. |
 | [board_pwm_led](board_pwm_led/src/root_thread.c) | Observe rampas opostas de brilho de cerca de 4 s. GTM TOM0 CH12/13 controla P00.5/P00.6 em nível baixo ativo a 1 kHz, com ciclo de trabalho em milésimos. |
 | [board_can_loopback](board_can_loopback/src/root_thread.c) | O nó 0 transmite ao nó 1, ambos em LBM. TX P20.8, RX P20.7 e `#NEN` do TLE9251 em P20.6 baixo continuam configurados. `loopback=0` seleciona a via externa e requer um barramento real. |
@@ -55,8 +55,8 @@ um endereço não testado após interromper a varredura. Confira se houve
 `scan incomplete` antes de interpretar `found 0 device(s)` como barramento
 vazio. Um teste positivo exige um dispositivo conhecido.
 
-**Escolha da interrupção:** para bordas, use `gpio_subscribe()` em um pino
-da [tabela ERU](../drivers/gpio/src/server.c), como P00.4 (canal 2, seleção 2).
+**Escolha da interrupção:** para bordas, use `ulmk_gpio_subscribe()` em um pino
+da [tabela ERU](../drivers/gpio/src/hardware.c), como P00.4 (canal 2, seleção 2).
 O GPIO trata EIFR e `SRC_SCUERU0`. Já o exemplo de attach usa um callback
 confiável em modo supervisor. Ele só atende o timer e retorna `true` para
 o kernel reconhecer a IRQ e sinalizar a notificação. Nunca chame o IPC dos
@@ -75,7 +75,7 @@ não inicie outro servidor GPIO nem repita uma partida parcial.
 | `board_adc_pot` | `adc0` → `/dev/adc0`, `<ulmk/adc.h>` |
 | `board_pwm_led` | `pwm0` → `/dev/pwm0`, `<ulmk/pwm.h>` |
 | `board_can_loopback` | `can0` → `/dev/can0`, `<ulmk/can.h>` |
-| `gpio_led_notify` | `gpio0` → `/dev/gpio0`, `<ulmk/gpio.h>` |
+| `gpio_led_notify` | `input0` → `/dev/input0` (`<ulmk/input.h>`), `gpio0` → `/dev/gpio0` (`<ulmk/gpio.h>`) |
 
 Cada consumidor verifica `ulmk_device_open(path, &dev)` antes de usar o
 [cliente IPC tipado](../drivers/README.pt-BR.md). A abertura desses

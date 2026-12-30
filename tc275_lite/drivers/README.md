@@ -13,6 +13,11 @@ The [ADC manifest](../components/board_adc_pot/CMakeLists.txt) requires
 checks `ulmk_device_manager_init(info)` before opening `/dev/adc0`.
 Do not start the same services manually or retry a partial startup.
 
+`console` starts pinmux and serial without the tick. `uart0` depends on
+`console` and publishes the existing ASCLIN instance at `/dev/uart0`.
+`base` also depends on `console` and adds the timer, GPIO and LEDs.
+Select `console` alone when the application must own STM0.
+
 The [scanner](../components/board_i2c_scanner/src/root_thread.c) selects
 `i2c0` and opens `/dev/i2c0`. Opening the path does not prove that a slave
 replied. The [early setup](../board_init.c) programs the divider under
@@ -28,14 +33,14 @@ consumers such as the [AMP port](../amp/README.md) have their own startup.
 1. The [application](../components/board_can_loopback/src/root_thread.c)
    opens `/dev/can0` without IPC. The typed client in `<ulmk/can.h>` sends
    receive requests directly to the instance endpoint, without register access.
-2. The [server](can/src/server.c) maps MultiCAN. TX and RX share an IRQ.
+2. The [CAN server backend](can/src/hardware.c) maps MultiCAN. TX and RX share an IRQ.
    During the single 20 ms kernel wait for TX, it masks the RX interrupt
    without disabling the receive object. No timer mapping is needed.
    Successful TX requires `TXPND` with `TXRQ` clear, not a received frame.
    The server checks `NEWDAT` and blocks on a notification if needed.
 3. The server reads the frame and replies over IPC. The client unpacks
    the result. The application prints it through [board_console](../board_console.c),
-   another IPC client of [ASCLIN](asclin/src/server.c), which uses TX/RX
+   another IPC client of [ASCLIN](asclin/src/hardware.c), which uses TX/RX
    interrupts. The RAM log is `g_ulmk_console_log`.
 
 ## Assign access by device
@@ -48,8 +53,8 @@ whole device block themselves. Only IRQ consumers need `ULMK_CAP_IRQ`.
 
 | Owner | Access in the regular BSP |
 |---|---|
-| [Pinmux](pinmux/src/server.c) | Maps supported PORTs on demand. GPIO, ASCLIN, CAN, I2C and PWM request pad operations by IPC, including the CAN enable pin. |
-| [GPIO](gpio/src/server.c) | Maps only `SCU_ERU` (23), not the watchdog or PLL. |
+| [Pinmux](pinmux/src/hardware.c) | Maps supported PORTs on demand. GPIO, ASCLIN, CAN, I2C and PWM request pad operations by IPC, including the CAN enable pin. |
+| [GPIO](gpio/src/hardware.c) | Maps only `SCU_ERU` (23), not the watchdog or PLL. |
 | Console front end | No MMIO capabilities. |
 | Kernel | SRC, INT, CPU control and STM2 stay private. `ulmk_irq_bind_hw()` accepts an SRC address without a userspace SRC mapping. The [dual profile](../amp/README.md) has a different inventory. |
 
@@ -61,6 +66,18 @@ none of these: `board_timer_sleep_us()` rounds up to whole milliseconds,
 minimum one, and calls `ulmk_sleep_ms()`. `silicon_irq_stress` skips the
 tick and uses STM0 read/write instead. STM1 (22) is available to UP
 applications only; in SMP it belongs to CPU1.
+
+## Device limits on this board
+
+| Service | Routing and limits |
+|---|---|
+| ADC | Logical channel 0, 12 bits, nominal reference 3300 mV. The driver waits up to 10 ms for a result and discards late conversions. |
+| GPIO | Four edge subscriptions on ERU-routable pins. Button1 (P00.7) has no route. `gpio_led_notify` samples it every 20 ms and can miss short presses. |
+| [INPUT](button/src/hardware.c) | `/dev/input0` uses GPIO over IPC without MMIO. Active-low Button1 reports `KEY_ENTER` and `SYNC`. The application debounces samples. |
+| UART | Shares ASCLIN0 with the console. The FIFO interrupt does not confirm the last bit on the wire, so `drain` returns `ULMK_ENOTSUP`. |
+| PWM | Channels 0 and 1 drive active-low LED1 and LED2. GTM FXCLK1 runs at 6.25 MHz. Periods of 2–65535 ticks give a nominal range of 96–3,125,000 Hz. |
+| I²C | I2C0 at 100 kHz, up to 8 bytes per phase. Each packet or explicit STOP waits up to 5 ms for its event. A combined read holds the bus between packets. |
+| CAN | MultiCAN supports 125, 250 and 500 kbit/s. Internal loopback runs from node 0 to node 1. |
 
 ## Hardware reference
 

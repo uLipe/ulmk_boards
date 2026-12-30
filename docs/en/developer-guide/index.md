@@ -37,21 +37,11 @@ The controller server runs `ulmk_dev_serve` itself. Its callback sends
 | 1 | Three ID bytes, first byte in bits 7:0, valid on success |
 | 2, 3 | Status (`SR`) and control (`CR`) snapshots |
 
-The independent native client uses a different [private label](../../../witte_linum/drivers/qspi/src/qspi_internal.h).
-For a native command read the wire format is:
-
-| Field | Request | Reply |
-|---|---|---|
-| `label` | `QSPI_MSG_CMD_READ` | Control register snapshot (`CR`) |
-| `words[0]` | `0x9F` (read ID) | Signed operation status |
-| `words[1]` | `3` bytes | Status register snapshot |
-| `words[2]` | Unused | ID bytes, first byte in bits 7:0 |
-| `words[3..5]` | Unused | Remaining data for longer replies, up to 16 bytes in total |
-
-The [client](../../../witte_linum/drivers/qspi/src/client.c) rejects a null
-destination or a length outside 1–16. It checks `ulmk_ep_call` first and
-copies data only on operation success. The destination pointer stays local.
-Using the reply label for `CR` keeps bytes 13–16 available for data.
+The [compatibility client](../../../witte_linum/drivers/qspi/src/client.c)
+uses the same CUSTOM server and [codec](../../../witte_linum/drivers/qspi/src/qspi_internal.h).
+Reads accept 1–16 bytes. The client copies data only on success. The debug
+read uses all six reply words for the data and SR and CR snapshots.
+There is no second IPC loop.
 
 ## Complete the request on the server
 
@@ -69,21 +59,14 @@ Using the reply label for `CR` keeps bytes 13–16 available for data.
 
 ## Test the IPC format without a board
 
-Keep byte packing and length checks in the driver's private header. The
-client calls the endpoint; the server decodes the request before starting
-the controller. Do not assume that two drivers share a wire format:
-
-| Driver | Request | Successful reply |
-|---|---|---|
-| [TC275 CAN](../../../tc275_lite/drivers/can/src/can_internal.h) | SEND: ID, DLC, then two data words | RECV: status, ID with DLC at bit 16, then two data words |
-| [TC275 I2C](../../../tc275_lite/drivers/i2c/src/i2c_internal.h) | Address, length, up to 8 bytes | Byte count, then data from word 1 |
-| [Linum I2C](../../../witte_linum/drivers/i2c/src/i2c_internal.h) | Address, lengths, data from word 2 | Status, reserved word, up to 16 bytes from word 2 |
-
-On Linum, `i2c_writeread` sends one request (1–4 bytes out, 1–16 in).
-The server waits for STOP before starting the read. A failed write ends
-the request. The [DMA client](../../../witte_linum/drivers/dma/src/client.c)
-splits a 16-byte write into two LOAD messages of 12 and 4 bytes, then
-arms the stream. On TC275, `i2c_writeread` makes two separate IPC calls.
+Each PURE class has one wire format under `ulmk_userspace_drivers/classes/`.
+Both I²C controllers return status in word 0 and data starting in word 2.
+The per-phase limit is 8 bytes on TC275 and 16 on Linum. The legacy TC275
+API computes the byte count on the client. `ulmk_i2c_write_read` holds the
+bus through the repeated START and read. Do not rely on legacy `i2c_writeread`
+for this: TC275 makes two calls and Linum inserts a STOP between phases.
+On Linum the client in `services/dma/` splits 16 bytes into two LOAD
+messages of 12 and 4 bytes.
 
 Run the [codec tests](../../../tests/ipc_codecs/Makefile) from the root of
 `ulmk_boards`, with `ulmk` and `ulmk_userspace_drivers` alongside it:

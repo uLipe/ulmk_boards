@@ -37,21 +37,11 @@ envia `0x9F` e lê três bytes. A resposta usa quatro palavras:
 | 1 | Três bytes do ID, primeiro byte nos bits 7:0, válidos em caso de sucesso |
 | 2, 3 | Valores dos registradores de estado (`SR`) e controle (`CR`) |
 
-O cliente nativo independente usa outro [rótulo interno](../../../witte_linum/drivers/qspi/src/qspi_internal.h).
-Na leitura por comando nativo, o formato é:
-
-| Campo | Pedido | Resposta |
-|---|---|---|
-| `label` | `QSPI_MSG_CMD_READ` | Valor do registrador de controle (`CR`) |
-| `words[0]` | `0x9F` (ler ID) | Código de retorno com sinal |
-| `words[1]` | `3` bytes | Valor do registrador de estado |
-| `words[2]` | Sem uso | Bytes do ID, primeiro byte nos bits 7:0 |
-| `words[3..5]` | Sem uso | Demais dados nas respostas longas, até 16 bytes no total |
-
-O [cliente](../../../witte_linum/drivers/qspi/src/client.c) rejeita destino nulo
-ou tamanho fora do intervalo de 1 a 16. Confere `ulmk_ep_call` primeiro e só
-copia dados se a operação tiver sucesso. O ponteiro de destino fica no cliente.
-Usar o rótulo da resposta para `CR` preserva os bytes 13 a 16 para dados.
+O [cliente de compatibilidade](../../../witte_linum/drivers/qspi/src/client.c)
+usa o mesmo servidor CUSTOM e o mesmo [codec](../../../witte_linum/drivers/qspi/src/qspi_internal.h).
+Os comandos de leitura aceitam de 1 a 16 bytes. O cliente só copia os dados
+após sucesso. A leitura de diagnóstico usa as seis palavras da resposta
+para transportar os dados e os registros SR e CR. Não há outro laço de IPC.
 
 ## Conclua o pedido no servidor
 
@@ -69,21 +59,14 @@ Usar o rótulo da resposta para `CR` preserva os bytes 13 a 16 para dados.
 
 ## Teste o formato IPC sem a placa
 
-Mantenha o empacotamento dos bytes e a validação dos tamanhos no cabeçalho
-privado do driver. O cliente chama o endpoint; o servidor decodifica o
-pedido antes de acionar o controlador. O formato varia entre os drivers:
-
-| Driver | Pedido | Resposta em caso de sucesso |
-|---|---|---|
-| [CAN do TC275](../../../tc275_lite/drivers/can/src/can_internal.h) | SEND: ID, DLC e duas palavras de dados | RECV: status, ID com DLC a partir do bit 16 e duas palavras de dados |
-| [I2C do TC275](../../../tc275_lite/drivers/i2c/src/i2c_internal.h) | Endereço, tamanho e até 8 bytes | Contagem de bytes e dados a partir da palavra 1 |
-| [I2C da Linum](../../../witte_linum/drivers/i2c/src/i2c_internal.h) | Endereço, tamanhos e dados a partir da palavra 2 | Status, palavra reservada e até 16 bytes a partir da palavra 2 |
-
-Na Linum, `i2c_writeread` envia um único pedido (1 a 4 bytes de escrita,
-1 a 16 de leitura). O servidor aguarda o STOP antes de iniciar a leitura.
-Se a escrita falhar, o pedido termina ali. O [cliente DMA](../../../witte_linum/drivers/dma/src/client.c)
-divide uma escrita de 16 bytes em duas mensagens LOAD de 12 e 4 bytes
-antes de armar o canal. No TC275, `i2c_writeread` faz duas chamadas IPC.
+Cada classe PURE tem um único formato em `ulmk_userspace_drivers/classes/`.
+Em I²C, ambos os controladores respondem com status na palavra 0 e dados
+a partir da palavra 2. O limite por fase é 8 bytes no TC275 e 16 na Linum.
+A contagem de bytes da API antiga do TC275 é calculada no cliente.
+`ulmk_i2c_write_read` mantém a posse do barramento até o START repetido e a
+leitura. Não use o antigo `i2c_writeread` para essa garantia: no TC275 são
+duas chamadas; na Linum há um STOP entre as fases. Na Linum o cliente em
+`services/dma/` divide 16 bytes em duas mensagens LOAD de 12 e 4 bytes.
 
 Execute os [testes de codecs](../../../tests/ipc_codecs/Makefile) na raiz
 de `ulmk_boards`, com `ulmk` e `ulmk_userspace_drivers` no mesmo diretório pai:

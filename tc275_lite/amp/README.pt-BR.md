@@ -7,7 +7,8 @@
 Este diretório fornece o suporte físico à partida a frio da CPU2 fora do
 escalonador do host. O projeto de compilação, as aplicações, os benchmarks
 e as verificações de imagem ficam em `ulmk_assymetric/tests/tc275/`.
-Consulte `ulmk_assymetric/docs/tc275.pt-BR.md` para as quatro montagens do
+Monte `ulmk_userspace_drivers` para o serviço GPSR e as dependências do console.
+Consulte `ulmk_assymetric/docs/tc275.pt-BR.md` para as montagens do
 contêiner, os comandos de compilação e a validação pela UART. Grave **só**
 `build/tc275/<perfil>/host.elf`; ele incorpora a imagem da CPU2.
 

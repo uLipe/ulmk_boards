@@ -6,7 +6,8 @@
 
 This directory supplies hardware support for cold-starting CPU2 outside
 the host scheduler. The build project, applications, benchmarks and image
-checks live in `ulmk_assymetric/tests/tc275/`. For the four container mounts,
+checks live in `ulmk_assymetric/tests/tc275/`. Mount `ulmk_userspace_drivers`
+for the shared GPSR service and console dependencies. For the container mounts,
 build commands and UART checks, see `ulmk_assymetric/docs/tc275.md`.
 Flash **only** `build/tc275/<profile>/host.elf`; it embeds the CPU2 image.
 

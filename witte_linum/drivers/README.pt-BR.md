@@ -33,26 +33,31 @@ buffer ativo.
 
 | Serviço | Hardware e responsabilidades |
 |---|---|
-| [pinmux](pinmux/src/server.c), [gpio](gpio/src/server.c) | Função alternativa, resistores internos, direção e níveis. LEDs ativos em nível baixo: verde PG2, vermelho PB2, azul PG3. A assinatura genérica de EXTI retorna `ULMK_ENOTSUP`. |
-| [uart](uart/src/server.c), [console](../board_console.c) | A USART1 continua disponível. O console e os diagnósticos do kernel usam [RTT](../board_rtt.c). |
-| [timer](../board_timer.c), [pwm](pwm/src/server.c) | TIM2 mede o tempo a 240 MHz; as esperas via SysTick arredondam para cima em milissegundos. TIM12 CH1 PH6 controla a luz de fundo e TIM4 CH2 PB7, o buzzer. |
-| [can](can/src/server.c) | FDCAN1 PH13/PH14 e FDCAN2 PB12/PB13 compartilham a RAM de mensagens. A demo usa dois controladores a 500 kbit/s, sem loopback interno. |
+| [pinmux](pinmux/src/hardware.c), [gpio](gpio/src/hardware.c) | Função alternativa, resistores internos, direção e níveis. LEDs ativos em nível baixo: verde PG2, vermelho PB2, azul PG3. A assinatura genérica de EXTI retorna `ULMK_ENOTSUP`. |
+| [uart](uart/src/hardware.c), [console](../board_console.c) | A USART1 continua disponível. `drain` espera o fim da transmissão (TC), não apenas o registrador vazio (TXE). O console e os diagnósticos do kernel usam [RTT](../board_rtt.c). |
+| [timer](../board_timer.c) | TIM2 mede o tempo a 240 MHz; as esperas via SysTick arredondam para cima em milissegundos. |
+| [pwm](pwm/src/hardware.c) | TIM12 CH1 PH6 controla a luz de fundo e TIM4 CH2 PB7, o buzzer. As duas saídas são ativas em nível alto, com faixa nominal de 1 Hz a 120 MHz. |
+| [can](can/src/hardware.c) | FDCAN1 PH13/PH14 e FDCAN2 PB12/PB13 compartilham a RAM de mensagens. A confirmação de TX exige TC e TXBTO com TXBRP zerado. A demo usa dois controladores a 500 kbit/s, sem loopback interno. |
 | [qspi](qspi/src/server.c) | W25Q128, PF6–10 e PG6. Mantenha WP# e HOLD# em nível alto no SPI de uma via. `qspi_cmd_read` e `qspi_read` aguardam o fim da transferência. |
 
 ## Compartilhe o DMA sem compartilhar os registradores
 
-Um [servidor de DMA](dma/src/server.c) mapeia DMA1 e DMAMUX1 como recursos
+Um [servidor de DMA](dma/src/hardware.c) mapeia DMA1 e DMAMUX1 como recursos
 separados. Mantém um dono por canal e copia dados por IPC. Cada buffer ocupa
 uma linha de cache própria de 32 bytes. ARM inicia a transferência; WAIT
 inicia o prazo do cliente em milissegundos e consome a conclusão, inclusive
 se a IRQ chegou antes de WAIT. Não reutilize um canal armado.
 
-O [ADC](adc/src/server.c) usa o canal 0 para uma conversão de dois bytes.
-O [backend de I2C3](i2c/src/hardware.c) usa os canais 1 e 2 para TX e RX.
-Confere STOP e erros separadamente da conclusão do DMA. O I2C admite 100
-e 400 kHz; a configuração do toque usa 400 kHz.
+O [ADC](adc/src/hardware.c) usa o canal 0 do DMA para conversões de 16 bits
+nas entradas lógicas de 0 a 9 e espera até 100 ms pelo DMA. O valor
+`reference_mv = 0` indica tensão de referência desconhecida.
 
-O [driver de toque](touch/src/server.c) usa o FT5446 em `0x38` no I2C3
+O [backend de I2C3](i2c/src/hardware.c) usa os canais 1 e 2 para TX e RX
+a 100 ou 400 kHz, com até 16 bytes por fase. Espera até 10 ms pelo DMA e
+depois até 5 ms por TC ou STOP. A leitura combinada usa SOFTEND na escrita,
+um START repetido e AUTOEND na leitura.
+
+O [driver de toque](touch/src/hardware.c) usa o FT5446 em `0x38` no I2C3
 (PH7/PH8, 400 kHz). O próprio servidor mapeia EXTI e SYSCFG para tratar
 a interrupção ativa em nível baixo de PH9 na EXTI9. Não é preciso assinar
 um evento genérico de GPIO.
@@ -78,8 +83,9 @@ Dois quadros RGB565 de 1024×600 ocupam `0x258000` bytes. O
 pool de 5 MiB do LVGL começa logo depois deles, conforme [board_config.h](../board_config.h).
 
 O cliente SCREEN envia quadros inteiros ou retângulos alterados diretamente
-ao [servidor LTDC](display/src/server.c). O servidor cuida da manutenção de cache
-e sincroniza a troca com o apagamento vertical. Confira o retorno antes de
-reutilizar o buffer. A luz de fundo acesa não comprova que houve recarga.
+ao servidor comum de SCREEN iniciado pelo [BSP](display/src/server.c). O [backend LTDC](display/src/hardware.c) cuida da manutenção de cache
+e sincroniza a troca com o apagamento vertical. Espera até 100 ms pela
+interrupção de linha. O timeout não cancela a troca pendente: pare de usar
+os dois buffers se a apresentação falhar.
 
 A seguir: [Acompanhe o pedido de identificação da flash](../../docs/pt-BR/developer-guide/index.md).

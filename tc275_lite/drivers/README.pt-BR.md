@@ -13,6 +13,11 @@ O [manifesto do ADC](../components/board_adc_pot/CMakeLists.txt) requer
 verifica `ulmk_device_manager_init(info)` antes de abrir `/dev/adc0`.
 Não inicie os mesmos serviços à mão nem repita uma partida parcial.
 
+`console` inicia pinmux e serial sem o tick. `uart0` depende de `console`
+e publica a instância ASCLIN já iniciada em `/dev/uart0`. `base` também
+depende de `console` e acrescenta o timer, GPIO e LEDs. Se a aplicação
+precisar controlar o STM0, selecione apenas `console`.
+
 O [scanner](../components/board_i2c_scanner/src/root_thread.c) seleciona
 `i2c0` e abre `/dev/i2c0`. A abertura não prova que um dispositivo respondeu.
 A [partida da placa](../board_init.c) programa o divisor sob EndInit.
@@ -28,14 +33,14 @@ nativos como o [port AMP](../amp/README.pt-BR.md) têm sua própria partida.
 1. A [aplicação](../components/board_can_loopback/src/root_thread.c)
    abre `/dev/can0` sem IPC. O cliente tipado de `<ulmk/can.h>` envia pedidos
    de recepção diretamente ao endpoint da instância, sem acessar registradores.
-2. O [servidor](can/src/server.c) mapeia MultiCAN. TX e RX compartilham uma
+2. O [backend do servidor CAN](can/src/hardware.c) mapeia MultiCAN. TX e RX compartilham uma
    IRQ. Durante a única espera de 20 ms do kernel por TX, o servidor mascara
    a interrupção de RX sem desativar a recepção. Não precisa mapear um timer.
    O sucesso de TX exige `TXPND` com `TXRQ` zerado, não um quadro recebido.
    O servidor verifica `NEWDAT` e bloqueia na notificação se necessário.
 3. O servidor lê o quadro e responde por IPC. O cliente desempacota o
    resultado. A aplicação o imprime via [board_console](../board_console.c),
-   outro cliente IPC do [ASCLIN](asclin/src/server.c), que usa interrupções
+   outro cliente IPC do [ASCLIN](asclin/src/hardware.c), que usa interrupções
    de TX/RX. O log em RAM fica em `g_ulmk_console_log`.
 
 ## Conceder acesso por dispositivo
@@ -49,8 +54,8 @@ consumidores de IRQ precisam de `ULMK_CAP_IRQ`.
 
 | Responsável | Acesso no BSP convencional |
 |---|---|
-| [Pinmux](pinmux/src/server.c) | Mapeia PORTs suportadas sob demanda. GPIO, ASCLIN, CAN, I2C e PWM pedem operações de pino por IPC, inclusive a habilitação do CAN. |
-| [GPIO](gpio/src/server.c) | Mapeia apenas `SCU_ERU` (23), sem acesso ao watchdog ou à PLL. |
+| [Pinmux](pinmux/src/hardware.c) | Mapeia PORTs suportadas sob demanda. GPIO, ASCLIN, CAN, I2C e PWM pedem operações de pino por IPC, inclusive a habilitação do CAN. |
+| [GPIO](gpio/src/hardware.c) | Mapeia apenas `SCU_ERU` (23), sem acesso ao watchdog ou à PLL. |
 | Interface do console | Sem permissões de MMIO. |
 | Kernel | SRC, INT, controle das CPUs e STM2 permanecem privados. `ulmk_irq_bind_hw()` aceita um endereço SRC sem mapeamento em espaço de usuário. O [perfil dual](../amp/README.pt-BR.md) tem outro inventário. |
 
@@ -62,6 +67,18 @@ Dormir dispensa esses recursos: `board_timer_sleep_us()` arredonda para
 cima em milissegundos inteiros, no mínimo um, e chama `ulmk_sleep_ms()`.
 `silicon_irq_stress` dispensa o tick e usa STM0 para leitura e escrita.
 STM1 (22) só fica disponível à aplicação em UP; em SMP pertence à CPU1.
+
+## Limites dos dispositivos nesta placa
+
+| Serviço | Roteamento e limites |
+|---|---|
+| ADC | Canal lógico 0, 12 bits, referência nominal de 3300 mV. O driver espera até 10 ms pelo resultado e descarta conversões tardias. |
+| GPIO | Quatro assinaturas de borda em pinos com rota pela ERU. O Button1 (P00.7) não tem rota. `gpio_led_notify` lê o nível a cada 20 ms e pode perder pulsos curtos. |
+| [INPUT](button/src/hardware.c) | `/dev/input0` usa GPIO por IPC, sem MMIO. Button1 ativo baixo gera `KEY_ENTER` e `SYNC`. A aplicação faz o debounce. |
+| UART | Compartilha a ASCLIN0 com o console. A interrupção da FIFO não confirma a saída do último bit na linha, por isso `drain` retorna `ULMK_ENOTSUP`. |
+| PWM | Os canais 0 e 1 controlam LED1 e LED2, ativos em nível baixo. O FXCLK1 do GTM opera a 6,25 MHz. Períodos de 2 a 65535 ticks dão uma faixa nominal de 96 a 3.125.000 Hz. |
+| I²C | I2C0 a 100 kHz, até 8 bytes por fase. Cada pacote ou STOP explícito espera até 5 ms pelo evento correspondente. A leitura combinada mantém o barramento entre pacotes. |
+| CAN | O MultiCAN aceita 125, 250 e 500 kbit/s. O loopback interno vai do nó 0 ao nó 1. |
 
 ## Referência de hardware
 

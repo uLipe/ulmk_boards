@@ -113,21 +113,35 @@ scanner sem dispositivo não prova uma transferência com sucesso; GPIO exige
 apertar o botão e CAN externo precisa de outro nó. Sem o kit, o HIL da Linum
 continua pendente.
 
-### Histórico dos pilotos nativos
+### Como verificar cada port
 
-Estas observações descrevem os pilotos originais dos BSPs, não garantias das
-classes PURE. Valide cada backend de acordo com o contrato atual da classe.
+Os links apontam para as operações de hardware. O cliente, o codec e o
+servidor de cada classe ficam em `ulmk_userspace_drivers/classes/`.
+Os arquivos `server.c` locais configuram e iniciam as instâncias.
+Confira os caminhos em [TC275](../../../tc275_lite/dts/board.dts) e
+[Linum](../../../witte_linum/dts/board.dts).
 
-| Classe | Periférico | Limite da reutilização |
-|---|---|---|
-| B — servidor comum | PWM | Mesmo codec e servidor. O cliente preserva os erros e limites de entrada de cada API. |
-| B — servidor comum | I2C | TC275: FIFO, 8 bytes, escrita e leitura em chamadas separadas. Linum: DMA, 16 bytes, operação combinada de até 4 bytes escritos e 16 lidos em uma chamada. |
-| C — API semelhante | GPIO, CAN e ADC | A ERU não tem equivalente implementado na Linum. A conclusão TX do MultiCAN não equivale a enfileirar uma mensagem FDCAN. Uma conversão VADC não tem a mesma posse de buffer do ADC com DMA. |
-| D — específico | GPSR, LTDC, FT5446 | Roteamento, painel e topologia do kit permanecem no BSP. |
+| Classe ou serviço | TC275 Lite | Witte Linum | Verificação |
+|---|---|---|---|
+| ADC | [adc](../../../tc275_lite/drivers/adc/src/hardware.c) | [adc](../../../witte_linum/drivers/adc/src/hardware.c) | `board_adc_pot`, `bindings-linum` |
+| CAN | [can](../../../tc275_lite/drivers/can/src/hardware.c) | [can](../../../witte_linum/drivers/can/src/hardware.c) | `tc275_transfers`, `linum_native` |
+| GPIO | [gpio](../../../tc275_lite/drivers/gpio/src/hardware.c) | [gpio](../../../witte_linum/drivers/gpio/src/hardware.c) | `bindings-tc`, `bindings-linum` |
+| I²C | [i2c](../../../tc275_lite/drivers/i2c/src/hardware.c) | [i2c](../../../witte_linum/drivers/i2c/src/hardware.c) | `ipc_codecs`, `portable` |
+| INPUT | [button](../../../tc275_lite/drivers/button/src/hardware.c) | [touch](../../../witte_linum/drivers/touch/src/hardware.c) | `gpio_led_notify`, `board_touch_xy` |
+| PWM | [pwm](../../../tc275_lite/drivers/pwm/src/hardware.c) | [pwm](../../../witte_linum/drivers/pwm/src/hardware.c) | `board_pwm_led`, `board_pwm_buzzer` |
+| SCREEN | — | [display](../../../witte_linum/drivers/display/src/hardware.c) | `display_hello`, `display_touch`, `lvgl_benchmark` |
+| SPI | — | — | `tests/conformance/spi` (2 CS) |
+| CUSTOM | — | [qspi](../../../witte_linum/drivers/qspi/src/hardware.c) | `board_qspi_jedec`, `linum_transfers` |
+| Pinmux | [pinmux](../../../tc275_lite/drivers/pinmux/src/hardware.c) | [pinmux](../../../witte_linum/drivers/pinmux/src/hardware.c) | `driver_unit`, `linum_native` |
+| DMA | — | [dma](../../../witte_linum/drivers/dma/src/hardware.c) | `linum_transfers` |
+| GPSR | [gpsr](../../../tc275_lite/drivers/gpsr/src/_hardware.h) | — | `drivers/gpsr/tests`, AMP |
 
-Nenhum piloto original chegou à classe A (cliente, codec e servidor comuns). Rode os
-[vetores de conformidade](../../../tests/portable/Makefile) antes de promover
-um controlador. A Linum só publica LTDC após validar SDRAM e PLL3 no boot.
-O servidor não mapeia RCC; perder o clock do painel não impede usar o touch.
+O traço indica que não há driver físico desse tipo. O build compila as nove
+classes nos dois alvos. SPI usa um controlador simulado com dois dispositivos;
+a flash QUADSPI não é um barramento SPI genérico. Pinmux, DMA e GPSR usam
+`services/`, sem caminhos públicos. Execute `bash tests/run-docker.sh`
+no host para as suítes do BSP. Em `ulmk_userspace_drivers`, execute
+`make -C tests/profiles gen_config run examples` no contêiner para verificar
+as imagens e os consumidores do SDK. Isso não substitui HIL.
 
 A seguir: [Referência de comandos e código](../reference/index.md).

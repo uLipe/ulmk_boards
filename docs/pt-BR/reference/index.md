@@ -58,7 +58,9 @@ cuida das próprias compilações.
   `REQUIRES ulmk_userspace_drivers`. Mantenha esse repositório ao lado de `ulmk`.
   O padrão `ULMK_EXTERNAL_COMPONENTS=ulmk_assymetric;ulmk_userspace_drivers`
   permite a descoberta; a aplicação escolhe o [perfil de dispositivos](../user-guide/index.md).
-  Consumidores nativos como os testes AMP do TC275 mantêm a própria partida.
+  O kernel mínimo e seu SDK sem drivers dispensam esse repositório.
+  `hello_world`, `ping_pong` e os testes AMP do TC275 usam os fontes de
+  drivers desse repositório com partida própria, sem registro de dispositivos.
 - Faça um build limpo. `display_hello`,
   `display_touch`, `lvgl_benchmark` e `silicon_*` vêm de `ulmk_apps`; o LVGL usa
   o submódulo `deps/lvgl` desse repositório.
