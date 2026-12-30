@@ -6,7 +6,8 @@ WL := ../../witte_linum
 BS := $(TC)/deps/illd_tc2x/src/TC27D/BaseSw
 CPPFLAGS += -I$(ULMK)/include -idirafter ../ipc_codecs
 CFLAGS += -std=gnu11 -O2 -Wall -Wextra -Werror -UNDEBUG
-TESTS := $(BUILD)/tc275 $(BUILD)/tc275_smp $(BUILD)/linum
+TC_TESTS := $(BUILD)/tc275 $(BUILD)/tc275_smp $(BUILD)/tc275_amp
+TESTS := $(TC_TESTS) $(BUILD)/linum
 GENERATED := board.dtb resources.c resources.ld ulmk/resources.h
 
 .PHONY: all gen_config run clean
@@ -16,9 +17,10 @@ gen_config:
 	python3 $(ULMK)/tools/gen_resources.py $(TC)/dts/board.dts $(BUILD)/tc
 	python3 $(ULMK)/tools/gen_resources.py $(WL)/dts/board.dts $(BUILD)/wl
 
-$(BUILD)/tc275: CPPFLAGS += -DULMK_CONFIG_ENABLE_SMP=0
+$(BUILD)/tc275 $(BUILD)/tc275_amp: CPPFLAGS += -DULMK_CONFIG_ENABLE_SMP=0
 $(BUILD)/tc275_smp: CPPFLAGS += -DULMK_CONFIG_ENABLE_SMP=1
-$(BUILD)/tc275 $(BUILD)/tc275_smp: tc275.c gen_config
+$(BUILD)/tc275_amp: CPPFLAGS += -DULMK_BOARD_AMP_HOST=1
+$(TC_TESTS): tc275.c gen_config
 	$(CC) $(CFLAGS) $(CPPFLAGS) -I$(BUILD)/tc -I$(TC) -I$(TC)/deps \
 		-I$(TC)/drivers/gpio/include -I$(TC)/drivers/pinmux/include \
 		-isystem $(BS)/iLLD/TC27D/Tricore -isystem $(BS)/Infra/Sfr/TC27D/_Reg \

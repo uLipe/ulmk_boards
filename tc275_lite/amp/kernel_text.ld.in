@@ -6,6 +6,7 @@
 	*libamp_host.a:elf.c.obj(.text .text.* .rodata .rodata.*)
 	*libulmk_board.a:route.c.obj(.text .text.*)
 	*libulmk_board.a:board_init.c.obj(.text .text.* .rodata .rodata.*)
+	*libulmk_board.a:board_cpu.c.obj(.text .text.* .rodata .rodata.*)
 	*(.text.board_wdt_early .text._ulmk_cpu1_start)
 	*libulmk_kernel.a:(.text .text.* .rodata.* .rodata)
 	. = ALIGN(ULMK_MPU_ALIGN);

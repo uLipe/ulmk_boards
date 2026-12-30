@@ -97,7 +97,7 @@ whole device block themselves. Only IRQ consumers need `ULMK_CAP_IRQ`.
 | [Pinmux](pinmux/src/server.c) | Maps supported PORTs on demand. GPIO, ASCLIN, CAN, I2C and PWM request pad operations by IPC, including the CAN enable pin. |
 | [GPIO](gpio/src/server.c) | Maps only `SCU_ERU` (23), not the watchdog or PLL. |
 | Console front end | No MMIO capabilities. |
-| Kernel | SRC, INT, CPU control and STM2 stay private. `ulmk_irq_bind_hw()` accepts an SRC address without a userspace SRC mapping. The [dual profile](../amp/dual_ulmk/README.md) has a different inventory. |
+| Kernel | SRC, INT, CPU control and STM2 stay private. `ulmk_irq_bind_hw()` accepts an SRC address without a userspace SRC mapping. The [dual profile](../amp/README.md) has a different inventory. |
 
 [board_timer_init](../board_timer.c) maps STM0 (21) read-only for the
 root and starts the tick. Another thread with explicit capabilities needs

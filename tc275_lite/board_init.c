@@ -26,6 +26,10 @@
 #include "board_config.h"
 #include "board_regs.h"
 
+#if ULMK_BOARD_AMP_HOST
+extern uint64_t tc275_amp_start(uint64_t ready);
+#endif
+
 _Static_assert(IFX_CFG_SCU_XTAL_FREQUENCY == ULMK_BOARD_FOSC_HZ &&
 	       IFX_CFG_SCU_PLL_FREQUENCY == ULMK_BOARD_FCPU_HZ,
 	       "iLLD clock profile must match the board");
@@ -41,17 +45,6 @@ static void busy_wait_us(uint32_t us)
 
 	while (n-- != 0u) {
 	}
-}
-
-static void wdt_disable_cpu(Ifx_SCU_WDTCPU *wdt)
-{
-	uint16_t pw;
-
-	pw = IfxScuWdt_getCpuWatchdogPasswordInline(wdt);
-	cpu_endinit(wdt, pw, 0u);
-	wdt->CON1.B.DR = 1u;
-	cpu_endinit(wdt, pw, 1u);
-	WAIT_FOR(wdt->CON1.B.DR, SCU_SETTLE_LIMIT, boot_stop(BOOT_WDT));
 }
 
 static void wdt_disable_safety(void)
@@ -342,7 +335,11 @@ uint64_t ulmk_board_ready_resources(void)
 	if (!MODULE_GTM.CLC.B.DISS) {
 		ready |= ULMK_BOARD_RESOURCE(GTM);
 	}
+#if ULMK_BOARD_AMP_HOST
+	return tc275_amp_start(ready);
+#else
 	return ready;
+#endif
 }
 
 void ulmk_board_init(void)
@@ -361,7 +358,7 @@ void ulmk_board_init(void)
 	 * them via ulmk_board_cpu_endinit_{clear,set} so button reset works
 	 * without the debugger's CBS unlock.
 	 */
-	wdt_disable_cpu(&MODULE_SCU.WDTCPU[0]);
+	tc275_wdt_disable_cpu(&MODULE_SCU.WDTCPU[0]);
 	wdt_disable_safety();
 
 	/*
@@ -388,50 +385,6 @@ void ulmk_board_init(void)
 	}
 	bsp_enable_console_clocks();
 	ulmk_board_init_extra_periphs();
-}
-
-/*
- * CPU EndInit for the local core only.  Unlocking WDTCPU[n] from another
- * core spins forever on ENDINIT — secondaries hit this path from
- * ulmk_arch_irq_vectors_init / mpu_init.
- */
-static Ifx_SCU_WDTCPU *local_wdt(void)
-{
-	uint32_t id = IfxCpu_getCoreIndex();
-
-	/* AMP CPU2 can be outside the host's configured SMP CPU count. */
-	if (id > 2u) {
-		boot_stop(BOOT_WDT);
-	}
-	return &MODULE_SCU.WDTCPU[id];
-}
-
-void ulmk_board_cpu_endinit_clear(void)
-{
-	Ifx_SCU_WDTCPU *wdt = local_wdt();
-
-	cpu_endinit(wdt, IfxScuWdt_getCpuWatchdogPasswordInline(wdt), 0u);
-}
-
-void ulmk_board_cpu_endinit_set(void)
-{
-	Ifx_SCU_WDTCPU *wdt = local_wdt();
-
-	cpu_endinit(wdt, IfxScuWdt_getCpuWatchdogPasswordInline(wdt), 1u);
-}
-
-/*
- * Disable this core's CPU WDT.  Must run on the target core — unlocking
- * WDTCPU[n] EndInit from another core spins forever on ENDINIT.
- * Idempotent: skip if DR already set (OCDS hil.cfg may disarm first).
- */
-void ulmk_board_cpu_wdt_disable_self(void)
-{
-	Ifx_SCU_WDTCPU *wdt = local_wdt();
-
-	if (!wdt->CON1.B.DR) {
-		wdt_disable_cpu(wdt);
-	}
 }
 
 /*

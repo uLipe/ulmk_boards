@@ -1,9 +1,0 @@
-// SPDX-License-Identifier: MIT
-/include/ "/board/amp/topology.dts"
-
-/ {
-	peer-0 {
-		/* The kernel's CSA links must encode global DSPR segment 5. */
-		amp,data = <1 0x50008000 0x50008000 0x10000>;
-	};
-};

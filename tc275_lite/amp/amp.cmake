@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: MIT
+function(tc275_amp_inventory out smp remote_ulmk)
+	set(port "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+	get_filename_component(BSP "${port}/.." ABSOLUTE)
+	set(host_cpus "0")
+	set(remote_ram "0xd0008000")
+	if(remote_ulmk AND smp)
+		message(FATAL_ERROR "STM1 cannot serve both CPU1 and the remote kernel")
+	elseif(remote_ulmk)
+		set(remote_ram "0x50008000")
+	elseif(smp)
+		set(host_cpus "0 1")
+	endif()
+	configure_file("${port}/topology.dts.in" "${out}/topology.dts" @ONLY)
+	set(generator "${AMP}/tools/gen_amp.py")
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+		"${generator}" "${BSP}/dts/board.dts" "${port}/resources.dtsi")
+	file(READ "${BSP}/dts/board.dts" inventory)
+	string(APPEND inventory "\n/ { amp,host-cpus = <${host_cpus}>; };\n")
+	file(CONFIGURE OUTPUT "${out}/host.dts" CONTENT "${inventory}" @ONLY)
+	execute_process(COMMAND "${Python3_EXECUTABLE}" "${generator}" "${out}/topology.dts"
+		"${out}/amp_topology.h" --host-dts "${out}/host.dts" COMMAND_ERROR_IS_FATAL ANY)
+
+	# Check the original reservations before granting access to the new ring.
+	file(READ "${port}/resources.dtsi" resources)
+	file(CONFIGURE OUTPUT "${out}/board/dts/board.dts" CONTENT "${inventory}${resources}" @ONLY)
+	foreach(input IN ITEMS board_config.h memory.ld bmhd.ld.in board_smp.h)
+		configure_file("${BSP}/${input}" "${out}/board/${input}" COPYONLY)
+	endforeach()
+	configure_file("${port}/board.cmake" "${out}/board/board.cmake" @ONLY)
+	configure_file("${port}/kernel_text.ld.in" "${out}/board/kernel_text.ld.in" COPYONLY)
+endfunction()
+
+function(tc275_amp_images host remote smp remote_ulmk)
+	set(port "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+	get_filename_component(bsp "${port}/.." ABSOLUTE)
+	include("${bsp}/deps/illd.cmake")
+	set(out "${CMAKE_CURRENT_BINARY_DIR}")
+	math(EXPR cores "1 + ${smp}")
+	foreach(lib IN ITEMS amp_core amp_host amp_remote)
+		target_compile_options(${lib} PRIVATE -mcpu=tc27xx -Os -fno-data-sections)
+	endforeach()
+	foreach(image IN ITEMS ${host} ${remote})
+		set_target_properties(${image} PROPERTIES SUFFIX ".elf")
+		target_include_directories(${image} PRIVATE "${out}" "${port}"
+			"${ULMK}/include" "${ULMK}/arch/tricore/include" "${bsp}/drivers/gpsr/include")
+		target_compile_options(${image} PRIVATE -mcpu=tc27xx -Os -g -ffreestanding
+			-ffunction-sections -fno-data-sections -Wall -Wextra -Werror)
+		target_link_options(${image} PRIVATE -mcpu=tc27xx -Os "-Wl,-Map=${image}.map")
+	endforeach()
+	target_include_directories(${host} PRIVATE "${bsp}")
+	target_compile_definitions(${host} PRIVATE ULMK_ARCH_NUM_CPU=${cores})
+	# The archive contains the early arch stub first. Link the kit reset hook directly.
+	target_sources(${host} PRIVATE "${port}/boot.c" "${port}/transport.c"
+		"${port}/clock.c" "${bsp}/board_wdt_early.S")
+	target_link_options(${host} PRIVATE -Wl,-u,_ulmk_bmhd)
+	target_compile_definitions(${remote} PRIVATE ULMK_TRICORE_BOOT_CPU=2)
+	if(remote_ulmk)
+		target_compile_definitions(${host} PRIVATE TC275_REMOTE_ULMK)
+		target_compile_definitions(${remote} PRIVATE ULMK_ARCH_NUM_CPU=1)
+		target_include_directories(${remote} PRIVATE "${port}/remote")
+		target_sources(${remote} PRIVATE "${port}/transport.c" "${port}/clock.c")
+		# Fit the remote runtime in PSPR. Keep native objects for the host,
+		# whose MPU boundaries depend on archive member placement.
+		foreach(lib IN ITEMS amp_core amp_remote)
+			target_compile_options(${lib} PRIVATE -flto -ffat-lto-objects)
+		endforeach()
+		target_compile_options(${remote} PRIVATE -flto)
+		target_link_options(${remote} PRIVATE -flto -fno-data-sections)
+		target_link_options(${host} PRIVATE -fno-lto)
+	else()
+		target_compile_definitions(${remote} PRIVATE ULMK_ARCH_NUM_CPU=${cores})
+		target_include_directories(${remote} PRIVATE "${bsp}")
+		target_sources(${remote} PRIVATE "${bsp}/drivers/gpsr/src/route.c")
+	endif()
+	set_property(SOURCE "${port}/boot.c" "${port}/clock.c" "${bsp}/drivers/gpsr/src/route.c"
+		APPEND PROPERTY INCLUDE_DIRECTORIES ${ULMK_BOARD_ILLD_INCLUDES})
+	add_custom_command(OUTPUT payload.elf
+		COMMAND tricore-elf-strip -s "$<TARGET_FILE:${remote}>" -o payload.elf
+		DEPENDS ${remote} VERBATIM)
+	set_source_files_properties("${port}/boot.c" PROPERTIES OBJECT_DEPENDS "${out}/payload.elf")
+endfunction()

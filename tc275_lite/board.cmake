@@ -27,6 +27,7 @@ set(ULMK_BOARD_SOURCES
     bmhd.c
     board_wdt_early.S
     board_init.c
+    board_cpu.c
     board_hil.c
     board_printk_stub.c
     board_services.c

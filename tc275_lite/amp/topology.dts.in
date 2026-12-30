@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 /dts-v1/;
 
-/* TC275 Lite cold boot: CPU0 UP host; CPU1 parked; CPU2 bare metal. */
+/* The independent kernel encodes CSA links in global DSPR segment 5. */
 / {
 	compatible = "ulmk,amp-v1";
 	amp,port = "tc275";
 	amp,host-compatible = "infineon,tc275-lite";
 	amp,cpu-count = <3>;
-	amp,host-cpus = <0>;
+	amp,host-cpus = <@host_cpus@>;
 
 	/* Restrict AMP allocations to DSPR2 and PSPR2. */
 	amp,memory = <0x50000000 0x1e000>, <0x50100000 0x8000>;
@@ -30,7 +30,7 @@
 			      <0xd0000000 0x50000000 0x1e000>;
 
 		amp,code = <0 0x50100000 0xc0000000 0x8000>;
-		amp,data = <1 0x50008000 0xd0008000 0x10000>;
+		amp,data = <1 0x50008000 @remote_ram@ 0x10000>;
 		amp,shared = <2 0x50018000 0x50018000 0x4000>;
 	};
 };

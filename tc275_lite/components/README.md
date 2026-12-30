@@ -32,7 +32,8 @@ for `hello_world` (built in) and `ping_pong` (sibling `ulmk_apps`). Each
 provides its own root. For a new kit-specific project, follow the
 [registration example](board_can_loopback/CMakeLists.txt) with a unique
 `NAME`, `src/root_thread.c` and `ROOT_THREAD`. `ULMK_CHIP_DIR` makes these
-components discoverable. Keep multi-image profiles under [amp](../amp/dual_ulmk/README.md).
+components discoverable. Multi-image tests live in `ulmk_assymetric/tests/tc275/`
+and use the [AMP port](../amp/README.md).
 
 ## Read the hardware results
 

@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: MIT
-include("/board/board.cmake")
+set(bsp "@BSP@")
+# Resolve driver-private includes against the kit, then use the AMP inventory.
+set(ULMK_CHIP_DIR "${bsp}")
+include("${bsp}/board.cmake")
+set(ULMK_CHIP_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 # Override the BSP's guarded three-core default in both SDK archives.
 if("${ULMK_CONFIG_ENABLE_SMP}" STREQUAL "1")
@@ -10,17 +14,10 @@ else()
 	message(FATAL_ERROR "TC275 AMP requires an explicit 0/1 SMP selection")
 endif()
 
-set(ULMK_BOARD_SOURCES
-	/board/bmhd.c
-	/board/board_wdt_early.S
-	/board/board_init.c
-	/board/board_printk_stub.c
-	/board/board_hil.c
-	/board/board_console.c
-	/board/drivers/asclin/src/server.c
-	/board/drivers/asclin/src/client.c
-	/board/drivers/pinmux/src/server.c
-	/board/drivers/pinmux/src/client.c)
-# CPU2 reuses the watchdog/EndInit routines in its 32 KiB PSPR.
-set_source_files_properties("/board/board_init.c" PROPERTIES COMPILE_OPTIONS "-Os")
-include("/board/drivers/gpsr/gpsr.cmake")
+# Resolve relative inputs against the physical kit, not the generated inventory.
+list(TRANSFORM ULMK_BOARD_SOURCES PREPEND "${bsp}/" REGEX "^[^/]")
+set_property(SOURCE "${bsp}/board_init.c" APPEND PROPERTY
+	COMPILE_DEFINITIONS ULMK_BOARD_AMP_HOST=1)
+set_source_files_properties("${bsp}/board_init.c" "${bsp}/board_cpu.c"
+	PROPERTIES COMPILE_OPTIONS "-Os")
+include("${bsp}/drivers/gpsr/gpsr.cmake")

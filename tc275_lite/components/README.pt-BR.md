@@ -33,8 +33,8 @@ para `hello_world` (incluído no kernel) e `ping_pong` (no repositório
 vizinho `ulmk_apps`). Cada um fornece sua thread raiz. Para um novo projeto
 do kit, siga o [exemplo de registro](board_can_loopback/CMakeLists.txt)
 com um `NAME` exclusivo, `src/root_thread.c` e `ROOT_THREAD`. A descoberta
-dos componentes usa `ULMK_CHIP_DIR`. Reserve [amp](../amp/dual_ulmk/README.pt-BR.md)
-para perfis com várias imagens.
+dos componentes usa `ULMK_CHIP_DIR`. Os ensaios com várias imagens ficam em
+`ulmk_assymetric/tests/tc275/` e usam o [port AMP](../amp/README.pt-BR.md).
 
 ## Interpretar os resultados na placa
 

@@ -25,6 +25,10 @@ enum boot_fault {
 	BOOT_CPU_HALT,
 };
 
+/* The CPU0 call pulls the strong EndInit hooks from the BSP archive on UP. */
+__attribute__((visibility("hidden")))
+void tc275_wdt_disable_cpu(Ifx_SCU_WDTCPU *wdt);
+
 /* No runtime or console yet. Keep the reason on this core's stack for OCDS. */
 static __attribute__((noreturn, noinline)) void boot_stop(volatile enum boot_fault reason)
 {

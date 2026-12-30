@@ -56,7 +56,7 @@ confere ELF e opções de modo/componente/WCET do CMake, grava e espera até
 habilita a instrumentação do roteador. Captura e gravação herdam o mesmo
 lock até o fim da regressão. Saída `0`: todos passaram; `1`: casos com falha;
 `2`: erro de ambiente ou inventário. **Exija aprovação completa antes das
-[capturas AMP](../amp/dual_ulmk/README.pt-BR.md)**, que usam outras imagens.
+[capturas AMP](../amp/README.pt-BR.md)**, que usam outras imagens.
 
 ## Isolar um caso
 

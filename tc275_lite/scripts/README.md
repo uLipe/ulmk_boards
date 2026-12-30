@@ -55,7 +55,7 @@ the ELF and CMake mode/component/WCET flags, then flashes and waits up to
 enables router instrumentation. Capture and flash inherit the same lock
 until the runner exits. Exit `0` means all passed, `1` reports failed cases,
 `2` indicates setup or inventory errors. **Require a full pass before
-[AMP captures](../amp/dual_ulmk/README.md)**; those use different images.
+[AMP captures](../amp/README.md)**; those use different images.
 
 ## Isolate one case
 

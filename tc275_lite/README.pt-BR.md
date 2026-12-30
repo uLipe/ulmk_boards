@@ -85,4 +85,4 @@ Está seguindo os tutoriais comuns às placas? Continue com [primeiro boot e tem
 | Manter o BSP | [Memória, clocks e permissões](drivers/README.pt-BR.md#referência-de-hardware) · [Integração da iLLD](deps/README.pt-BR.md) · [Manual do kit](https://www.infineon.com/assets/row/public/documents/10/44/infineon-aurix-tc275-lite-kit-usermanual-en.pdf) |
 | Investigar o boot ou a depuração | [Diagnóstico no host](scripts/README-openocd.pt-BR.md) · [Alvos OpenOCD](openocd/README.pt-BR.md) · [Manutenção dos patches](openocd/patches/README.pt-BR.md) |
 | Validar uma imagem ou comparar latências | [Suíte UP/SMP em silício, placa e benchmarks](scripts/README.pt-BR.md) |
-| Usar vários núcleos | [Um kernel nas CPUs 0/1/2 (SMP)](components/README.pt-BR.md#um-kernel-em-três-núcleos) · [Kernels independentes na CPU0 e na CPU2 (AMP)](amp/dual_ulmk/README.pt-BR.md) |
+| Usar vários núcleos | [Um kernel nas CPUs 0/1/2 (SMP)](components/README.pt-BR.md#um-kernel-em-três-núcleos) · [Kernels independentes na CPU0 e na CPU2 (AMP)](amp/README.pt-BR.md) |

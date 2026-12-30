@@ -17,6 +17,7 @@ typedef uint32_t uint32;
 #define CLOCK_SIZE		ULMK_DT_STM0_SIZE
 #include "common.h"
 #include "board_init.c"
+#include "board_cpu.c"
 
 static jmp_buf root_exit;
 #define ulmk_thread_exit()	longjmp(root_exit, 1)
@@ -103,9 +104,33 @@ static void check_pll(int expected)
 	assert(MODULE_SCU.WDTCPU[0].CON0.B.ENDINIT && MODULE_SCU.WDTS.CON0.B.ENDINIT);
 }
 
+#if ULMK_BOARD_AMP_HOST
+static uint64_t amp_ready;
+static unsigned int amp_calls;
+
+uint64_t tc275_amp_start(uint64_t ready)
+{
+	amp_ready = ready;
+	amp_calls++;
+	return ready | (UINT64_C(1) << 63);
+}
+#endif
+
+static void check_ready(uint64_t expected)
+{
+#if ULMK_BOARD_AMP_HOST
+	unsigned int calls = amp_calls;
+
+	assert(ulmk_board_ready_resources() == (expected | (UINT64_C(1) << 63)));
+	assert(amp_calls == calls + 1u && amp_ready == expected);
+#else
+	assert(ulmk_board_ready_resources() == expected);
+#endif
+}
+
 static void test_boot(void)
 {
-	uint64_t all;
+	uint64_t all = ULMK_RESOURCE_PROBE_MASK;
 
 	SCU_CCUCON0.B.LCK = 1u;
 	check_pll(BOOT_CCU0);
@@ -123,16 +148,15 @@ static void test_boot(void)
 	check_pll(0);
 	assert(SCU_PLLCON1.B.K2DIV == 2u && SCU_CCUCON0.B.CLKSEL == 1u);
 	ulmk_board_init();
-	all = ulmk_board_ready_resources();
+	assert(MODULE_SCU.WDTCPU[0].CON1.B.DR && MODULE_SCU.WDTS.CON1.B.DR);
+	assert(!MODULE_SCU.WDTCPU[2].CON1.B.DR);
 #if ULMK_CONFIG_ENABLE_SMP
-	assert(all == (ULMK_RESOURCE_PROBE_MASK & ~ULMK_BOARD_RESOURCE(STM1)));
-#else
-	assert(all == ULMK_RESOURCE_PROBE_MASK);
+	all &= ~ULMK_BOARD_RESOURCE(STM1);
 #endif
+	check_ready(all);
 	MODULE_CAN.FDR.B.STEP = 1u;
 	MODULE_I2C0.FDIVCFG.B.INC = 0u;
-	assert(ulmk_board_ready_resources() ==
-	       (all & ~(ULMK_BOARD_RESOURCE(CAN) | ULMK_BOARD_RESOURCE(I2C0))));
+	check_ready(all & ~(ULMK_BOARD_RESOURCE(CAN) | ULMK_BOARD_RESOURCE(I2C0)));
 	MODULE_CAN.CLC.B.DISS = 1u;
 	MODULE_I2C0.CLC1.B.DISS = 1u;
 	ulmk_board_init_extra_periphs();
@@ -141,6 +165,14 @@ static void test_boot(void)
 	MODULE_SCU.WDTCPU[2].CON0.B.REL = 0xabcdu;
 	ulmk_board_cpu_wdt_disable_self();
 	assert(MODULE_SCU.WDTCPU[2].CON1.B.DR && !MODULE_SCU.WDTCPU[1].CON1.B.DR);
+	assert(MODULE_SCU.WDTCPU[2].CON0.B.ENDINIT);
+	ulmk_board_cpu_endinit_clear();
+	assert(!MODULE_SCU.WDTCPU[2].CON0.B.ENDINIT);
+	assert(MODULE_SCU.WDTCPU[0].CON0.B.ENDINIT && MODULE_SCU.WDTS.CON0.B.ENDINIT);
+	ulmk_board_cpu_wdt_disable_self();
+	assert(!MODULE_SCU.WDTCPU[2].CON0.B.ENDINIT);
+	ulmk_board_cpu_endinit_set();
+	assert(MODULE_SCU.WDTCPU[2].CON0.B.ENDINIT);
 	assert(MODULE_SCU.WDTCPU[2].CON0.B.REL == 0xabcdu);
 	ulmk_board_cpu_start(2u, (void (*)(void))0xc0000000u);
 	assert(MODULE_CPU2.PC.U == 0xc0000000u && MODULE_CPU2.DBGSR.B.HALT == 2u);
@@ -154,6 +186,10 @@ int main(void)
 	MODULE_STM0.TIM0.U = 42u;
 	assert(board_timer_now_ticks() == 42u);
 	test_services();
+#if ULMK_BOARD_AMP_HOST
+	assert(amp_calls == 2u);
+	puts("TC275 AMP host resource hook: PASS");
+#endif
 	printf("TC275 %s boot, resource probes, timer and root services: PASS\n",
 	       ULMK_CONFIG_ENABLE_SMP ? "SMP" : "UP");
 	return 0;

@@ -85,4 +85,4 @@ Following the cross-board tutorials? Continue with [first boot and LED timing](.
 | Maintain the BSP | [Memory, clocks and permissions](drivers/README.md#hardware-reference) · [iLLD integration](deps/README.md) · [Kit manual](https://www.infineon.com/assets/row/public/documents/10/44/infineon-aurix-tc275-lite-kit-usermanual-en.pdf) |
 | Investigate boot or debugging | [Host troubleshooting](scripts/README-openocd.md) · [OpenOCD targets](openocd/README.md) · [Patch maintenance](openocd/patches/README.md) |
 | Validate an image or compare latencies | [UP/SMP silicon suite, board checks and benchmarks](scripts/README.md) |
-| Run on several cores | [One kernel on CPU0/1/2 (SMP)](components/README.md#one-kernel-on-three-cores) · [Independent kernels on CPU0 and CPU2 (AMP)](amp/dual_ulmk/README.md) |
+| Run on several cores | [One kernel on CPU0/1/2 (SMP)](components/README.md#one-kernel-on-three-cores) · [Independent kernels on CPU0 and CPU2 (AMP)](amp/README.md) |

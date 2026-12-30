@@ -98,7 +98,7 @@ consumidores de IRQ precisam de `ULMK_CAP_IRQ`.
 | [Pinmux](pinmux/src/server.c) | Mapeia PORTs suportadas sob demanda. GPIO, ASCLIN, CAN, I2C e PWM pedem operações de pino por IPC, inclusive a habilitação do CAN. |
 | [GPIO](gpio/src/server.c) | Mapeia apenas `SCU_ERU` (23), sem acesso ao watchdog ou à PLL. |
 | Interface do console | Sem permissões de MMIO. |
-| Kernel | SRC, INT, controle das CPUs e STM2 permanecem privados. `ulmk_irq_bind_hw()` aceita um endereço SRC sem mapeamento em espaço de usuário. O [perfil dual](../amp/dual_ulmk/README.pt-BR.md) tem outro inventário. |
+| Kernel | SRC, INT, controle das CPUs e STM2 permanecem privados. `ulmk_irq_bind_hw()` aceita um endereço SRC sem mapeamento em espaço de usuário. O [perfil dual](../amp/README.pt-BR.md) tem outro inventário. |
 
 [board_timer_init](../board_timer.c) mapeia STM0 (21) somente para
 leitura na raiz e inicia o tick. Outra thread com permissões explícitas
