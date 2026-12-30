@@ -438,6 +438,22 @@ static void test_init(uint32_t hz)
 #endif
 }
 
+static void test_i2c_wire(void)
+{
+	ulmk_msg_t msg = { .label = 5u };
+	unsigned int before = waits;
+
+	assert(ulmk_ep_call(g_i2c_eps[0], &msg) == ULMK_OK);
+	assert(!msg.words[0] && msg.words[2] == I2C_XFER_MAX && msg.words[3] == 1u);
+	msg = (ulmk_msg_t){ .label = 2u, .words = { 0x38u, I2C_XFER_MAX + 1u } };
+	assert(ulmk_ep_call(g_i2c_eps[0], &msg) == ULMK_OK);
+	assert((int32_t)msg.words[0] == ULMK_EINVAL && waits == before);
+	msg = (ulmk_msg_t){ .label = 2u, .words = { 0x38u, 5u } };
+	assert(ulmk_ep_call(g_i2c_eps[0], &msg) == ULMK_OK);
+	assert(!msg.label && !msg.words[0] && !msg.words[1]);
+	assert(msg.words[2] == 0x5a5a5a5au && msg.words[3] == 0x5au);
+}
+
 static void test_i2c_class(void)
 {
 	ulmk_dev_t dev = {
@@ -481,6 +497,7 @@ static void test_i2c(void)
 	assert(ulmk_ep_call(g_i2c_eps[0], &bad) == ULMK_OK);
 	assert((int32_t)bad.words[0] == ULMK_EINVAL && !waits);
 	assert(i2c_probe(0u, 0x38u) == ULMK_OK && waits == 1u);
+	test_i2c_wire();
 	test_i2c_class();
 	fault_at = waits + 1u;
 	fault = NO_ACK | DONE;

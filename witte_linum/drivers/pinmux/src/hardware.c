@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: MIT */
+#include <pinmux/_hardware.h>
 #include "../../common/_gpio_port.h"
-#include "_hardware.h"
 
-static struct gpio_ports ports __attribute__((section(".user_bss")));
+static struct gpio_ports ports[ULMK_BOARD_PINMUX_MAX] __attribute__((section(".user_bss")));
 
-int pinmux_apply(const pinmux_cfg_t *cfg)
+static int pad_config(uint8_t n, const pinmux_cfg_t *cfg)
 {
 	GPIO_TypeDef *gpio;
 	uint32_t pin;
@@ -12,10 +12,13 @@ int pinmux_apply(const pinmux_cfg_t *cfg)
 	uint32_t ot;
 	uint32_t speed;
 
-	if (cfg->port >= GPIO_PORT_COUNT) {
+	if (cfg->port >= GPIO_PORT_COUNT || cfg->dir > PINMUX_DIR_ANALOG ||
+	    cfg->alt > 15u ||
+	    (cfg->flags & ~(PINMUX_F_OPENDRAIN | PINMUX_F_VERY_HIGH_SPEED)) ||
+	    (cfg->dir == PINMUX_DIR_ANALOG && cfg->alt != PINMUX_ALT_GPIO)) {
 		return ULMK_EINVAL;
 	}
-	gpio = gpio_port(&ports, cfg->port);
+	gpio = gpio_port(&ports[n], cfg->port);
 	if (!gpio) {
 		return ULMK_ENOMEM;
 	}
@@ -61,3 +64,8 @@ int pinmux_apply(const pinmux_cfg_t *cfg)
 	}
 	return ULMK_OK;
 }
+
+const struct pinmux_hw pinmux_hw = {
+	.resources = ULMK_BOARD_RESOURCE(GPIO),
+	.config = pad_config,
+};

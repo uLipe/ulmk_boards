@@ -94,17 +94,23 @@ static int sleep_ms(uint32_t ms)
 }
 
 #include "_startup.h"
+/* A failed transport requires killing the child; an error reply makes
+ * the common server exit on its own.
+ */
 #define ulmk_ep_call_timeout(ep, msg, ms) \
-	(assert((ms) == 100u), test_call(ep, msg))
+	(assert((ms) == 100u), init_result ? ULMK_ETIMEOUT : test_call(ep, msg))
 #define ulmk_sleep_ms sleep_ms
 #define ulmk_notif_poll drain
 #define ulmk_notif_wait_timeout wait_irq
 #define ulmk_notif_wait(n, mask, bits) wait_irq(n, mask, bits, 0u)
 #define ulmk_irq_ack ack
 #define IfxMultican_MsgObj_getDataLengthCode consume_data
+#include <drivers/can/src/hardware.c>
 #include <drivers/can/src/server.c>
+#include <can/server.c>
 
-static struct can_inst inst;
+static struct can_bus inst = { .irq = 6u, .irq_notif = 3u, .bitrate = 500000u };
+static struct can_filter filter;
 static const can_frame_t frame = {
 	.id = 0x321u,
 	.dlc = 8u,
@@ -114,13 +120,12 @@ static const can_frame_t frame = {
 static void setup(bool loopback)
 {
 	memset((void *)&can, 0, sizeof(can));
-	inst.hw.mcan = &can;
-	inst.irq_notif = 3u;
-	inst.cfg.loopback = loopback;
-	inst.cfg.rx_alti = 1u;
+	controllers[0].mcan = &can;
+	inst.loopback = loopback;
+	filter = (struct can_filter){0};
 	waits = acks = 0u;
 	pending = false;
-	assert(hw_start(&inst.hw, &inst.cfg, 500000u) == ULMK_OK);
+	assert(hw_start(&controllers[0], &inst) == ULMK_OK);
 	assert(can.N[0].BTR.U == 0x3ec9u && can.N[0].PCR.B.RXSEL == 1u);
 	assert(can.N[0].PCR.B.LBM == loopback && can.N[1].PCR.B.LBM == loopback);
 	assert(can.PANCTR.B.PANAR2 == (loopback ? 2u : 1u));
@@ -132,7 +137,6 @@ static void setup(bool loopback)
 
 static ulmk_tid_t init(void)
 {
-#ifdef ULMK_USERSPACE_DRIVERS
 	const ulmk_boot_info_t info = {0};
 	struct ulmk_device_desc desc = { .config = 500000u | ULMK_CAN_LOOPBACK };
 	struct ulmk_device_binding binding = {0};
@@ -141,37 +145,36 @@ static ulmk_tid_t init(void)
 		assert(!binding.ep && !binding.server);
 		return ULMK_TID_INVALID;
 	}
-	assert(binding.ep == 2u && g_args[0].cfg.loopback && g_args[0].bitrate == 500000u);
+	assert(binding.ep == 2u && instances[0].loopback && instances[0].bitrate == 500000u);
 	return binding.server;
-#else
-	return can_init(0u, 500000u, 1);
-#endif
 }
 
-#ifdef ULMK_USERSPACE_DRIVERS
 static void check_filter(void)
 {
-	ulmk_msg_t msg = { .label = 3u, .words = { 0x123u, 0x7f0u } };
+	Ifx_CAN_MO *rx = controllers[0].rx;
+	ulmk_msg_t msg = { .label = CAN_MSG_FILTER, .words = { 0x123u, 0x7f0u } };
 	ulmk_msg_t reply = {0};
 
-	assert(dispatch(&inst, &msg, &reply) == ULMK_OK);
-	assert(IfxMultican_MsgObj_getMessageId(inst.hw.rx) == 0x123u);
-	assert(inst.hw.rx->AMR.B.MIDE && inst.hw.rx->AMR.B.AM == 0x7f0u << 18);
+	dispatch(&inst, &filter, &msg, &reply);
+	assert(can_status(&reply, NULL) == ULMK_OK);
+	assert(IfxMultican_MsgObj_getMessageId(rx) == 0x123u);
+	assert(rx->AMR.B.MIDE && rx->AMR.B.AM == 0x7f0u << 18);
 	msg.words[1] = 0x800u;
-	assert(dispatch(&inst, &msg, &reply) == ULMK_EINVAL);
-	assert(inst.hw.rx->AMR.B.AM == 0x7f0u << 18);
+	dispatch(&inst, &filter, &msg, &reply);
+	assert(can_status(&reply, NULL) == ULMK_EINVAL);
+	assert(rx->AMR.B.AM == 0x7f0u << 18);
 	msg.label = CAN_MSG_SEND;
 	msg.words[0] = 0x800u;
 	msg.words[1] = 8u;
-	assert(dispatch(&inst, &msg, &reply) == ULMK_EINVAL);
+	dispatch(&inst, &filter, &msg, &reply);
+	assert(can_status(&reply, NULL) == ULMK_EINVAL);
 }
-#endif
 
 static void check_rx(void)
 {
 	can_frame_t rx;
 
-	assert(receive_frame(&inst, &rx) == ULMK_OK);
+	assert(receive_frame(&inst, &filter, &rx) == ULMK_OK);
 	assert(rx.id == frame.id && rx.dlc == 8u);
 	assert(!memcmp(rx.data, frame.data, 8u));
 }
@@ -183,11 +186,9 @@ int main(void)
 	expected_resources = ULMK_BOARD_RESOURCE(CAN);
 	check_startup(init, g_can_eps);
 
-#ifdef ULMK_USERSPACE_DRIVERS
 	setup(true);
-	assert(!inst.hw.rx->AMR.B.AM && inst.hw.rx->AMR.B.MIDE);
+	assert(!controllers[0].rx->AMR.B.AM && controllers[0].rx->AMR.B.MIDE);
 	check_filter();
-#endif
 	setup(false);
 	can.N[0].SR.B.BOFF = 1u;
 	assert(send_frame(&inst, &frame) == ULMK_ECANCELED && !waits);

@@ -11,16 +11,15 @@
 _Static_assert(ULMK_BOARD_TOUCH_INT_PORT == LL_SYSCFG_EXTI_PORTH &&
 	       ULMK_BOARD_TOUCH_INT_PIN == 9u, "FT5446 must use PH9");
 
-static GPIO_TypeDef *int_gpio __attribute__((section(".user_bss")));
-
 static int touch_exti_ack(void)
 {
 	LL_EXTI_ClearFlag_0_31(LL_EXTI_LINE_9);
 	return ulmk_irq_ack(ULMK_BOARD_IRQ_TOUCH_EXTI);
 }
 
-int touch_hw_init(void)
+int touch_hw_init(void *ctx)
 {
+	struct touch_hw *hw = ctx;
 	pinmux_cfg_t cfg = {
 		.port = ULMK_BOARD_TOUCH_INT_PORT,
 		.pin = ULMK_BOARD_TOUCH_INT_PIN,
@@ -36,8 +35,8 @@ int touch_hw_init(void)
 	if (rc != ULMK_OK) {
 		return rc;
 	}
-	int_gpio = gpio_port(&ports, cfg.port);
-	if (!int_gpio || !ulmk_mem_map_resource(ULMK_RESOURCE_ID_EXTI, rw) ||
+	hw->int_gpio = gpio_port(&ports, cfg.port);
+	if (!hw->int_gpio || !ulmk_mem_map_resource(ULMK_RESOURCE_ID_EXTI, rw) ||
 	    !ulmk_mem_map_resource(ULMK_RESOURCE_ID_SYSCFG, rw)) {
 		return ULMK_ENOMEM;
 	}
@@ -47,8 +46,9 @@ int touch_hw_init(void)
 	return touch_exti_ack();
 }
 
-int touch_hw_wait(ulmk_notif_t notif, uint32_t timeout_ms)
+int touch_hw_wait(void *ctx, uint32_t timeout_ms)
 {
+	struct touch_hw *hw = ctx;
 	uint32_t bits;
 	int rc;
 	int ack;
@@ -56,9 +56,9 @@ int touch_hw_wait(ulmk_notif_t notif, uint32_t timeout_ms)
 	/* Preserve a falling edge latched between the previous read and WAIT. */
 	LL_EXTI_EnableIT_0_31(LL_EXTI_LINE_9);
 	if (timeout_ms == 0u) {
-		rc = ulmk_notif_wait(notif, 1u << TOUCH_NOTIF_EXTI, &bits);
+		rc = ulmk_notif_wait(hw->notif, 1u << TOUCH_NOTIF_EXTI, &bits);
 	} else {
-		rc = ulmk_notif_wait_timeout(notif, 1u << TOUCH_NOTIF_EXTI,
+		rc = ulmk_notif_wait_timeout(hw->notif, 1u << TOUCH_NOTIF_EXTI,
 					     &bits, timeout_ms);
 	}
 	LL_EXTI_DisableIT_0_31(LL_EXTI_LINE_9);
@@ -66,13 +66,14 @@ int touch_hw_wait(ulmk_notif_t notif, uint32_t timeout_ms)
 	return rc == ULMK_OK ? ack : rc;
 }
 
-int touch_hw_sample(uint16_t *x, uint16_t *y, int check_pin)
+int touch_hw_sample(void *ctx, bool poll, uint16_t *x, uint16_t *y)
 {
+	struct touch_hw *hw = ctx;
 	uint8_t reg = FT5X06_REG_TD_STATUS;
 	uint8_t buf[7];
 	int rc;
 
-	if (check_pin && LL_GPIO_IsInputPinSet(int_gpio, LL_GPIO_PIN_9)) {
+	if (poll && LL_GPIO_IsInputPinSet(hw->int_gpio, LL_GPIO_PIN_9)) {
 		return 0;
 	}
 	rc = i2c_writeread(0u, ULMK_BOARD_TOUCH_ADDR7, &reg, 1u, buf, sizeof(buf));

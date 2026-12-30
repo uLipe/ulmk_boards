@@ -6,4 +6,4 @@ ulmk_component_register(
         src/root_thread.c
     ROOT_THREAD
 )
-set_property(GLOBAL PROPERTY ULMK_DEVICES_gpio_led_notify gpio0)
+set_property(GLOBAL PROPERTY ULMK_DEVICES_gpio_led_notify gpio0 input0)

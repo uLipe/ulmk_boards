@@ -3,17 +3,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <gpio.h>
-#include "drivers/can/src/can_internal.h"
+#include <can/_protocol.h>
 #include "drivers/common/_gpio_port.h"
 #include "drivers/common/_scalar.h"
 #include "drivers/common/_startup.h"
-#include "drivers/gpio/src/_hardware.h"
-#include "drivers/gpio/src/gpio_internal.h"
-#include "drivers/pinmux/src/_hardware.h"
-#include "drivers/pinmux/src/pinmux_internal.h"
+#include <gpio/_hardware.h>
+#include <gpio/_protocol.h>
+#include <pinmux/_hardware.h>
+#include <pinmux/_protocol.h>
 #include "drivers/uart/src/_hardware.h"
 
-ulmk_ep_t g_pinmux_eps[ULMK_BOARD_PINMUX_MAX];
 static USART_TypeDef usart;
 static GPIO_TypeDef port_k;
 static unsigned maps;
@@ -98,9 +97,7 @@ static void scalar_wire(void)
 {
 	ulmk_msg_t msg;
 	uint32_t value = 99u;
-	uint32_t arg;
-	uint32_t extra;
-	uint16_t pin;
+	struct gpio_request req;
 
 	for (fail = 2; fail >= 0; fail--) {
 		msg = scalar_request(1u, 4u);
@@ -109,10 +106,10 @@ static void scalar_wire(void)
 		assert(value == (fail ? 99u : 17u));
 	}
 	msg = gpio_request(GPIO_MSG_CONFIG, GPIO_PIN(10u, 7u), 1u, 2u, 0u);
-	assert(gpio_unpack(&msg, &pin, &arg, &extra) == ULMK_OK);
-	assert(pin == GPIO_PIN(10u, 7u) && arg == 1u && extra == 2u);
+	assert(gpio_unpack(&msg, &req) == ULMK_OK);
+	assert(req.pin == GPIO_PIN(10u, 7u) && req.arg == 1u && req.extra == 2u);
 	msg.words[0] |= 1u << 16;
-	assert(gpio_unpack(&msg, &pin, &arg, &extra) == ULMK_EINVAL);
+	assert(gpio_unpack(&msg, &req) == ULMK_EINVAL);
 }
 
 static void fifo_events(void)
@@ -135,32 +132,44 @@ static void separate_gpio_maps(void)
 {
 	pinmux_cfg_t cfg = { .port = 10u, .pin = 7u, .dir = PINMUX_DIR_ANALOG };
 	pinmux_cfg_t decoded;
-	ulmk_msg_t msg = {0};
+	ulmk_msg_t msg = pinmux_request(&cfg);
+	int value;
 	int level;
 
-	pinmux_pack(&msg, &cfg);
-	assert(pinmux_unpack(&msg, &decoded) == ULMK_OK);
-	assert(pinmux_apply(&decoded) == ULMK_OK);
+	assert(pinmux_config(0u, &cfg) == ULMK_ESRCH);
+	assert(pinmux_hw.resources == ULMK_BOARD_RESOURCE(GPIO) && !pinmux_hw.io);
+	assert(msg.label == PINMUX_MSG_CONFIG && msg.words[0] == 0xa07u);
+	assert(msg.words[1] == 2u && !msg.words[2] && !msg.words[3]);
+	assert(pinmux_decode(&msg, &decoded, &value) == ULMK_OK);
+	assert(pinmux_hw.config(0u, &decoded) == ULMK_OK);
 	assert(port_k.MODER == (LL_GPIO_MODE_ANALOG << 14) && maps == 1u);
 	cfg.alt = 14u;
-	pinmux_pack(&msg, &cfg);
-	assert(pinmux_unpack(&msg, &decoded) == ULMK_EINVAL);
+	msg = pinmux_request(&cfg);
+	assert(pinmux_decode(&msg, &decoded, &value) == ULMK_OK);
+	assert(pinmux_hw.config(0u, &decoded) == ULMK_EINVAL);
 	cfg.dir = PINMUX_DIR_OUT;
-	assert(pinmux_apply(&cfg) == ULMK_OK && maps == 1u);
+	cfg.flags = PINMUX_F_VERY_HIGH_SPEED;
+	msg = pinmux_request(&cfg);
+	assert(msg.words[3] == 0x20eu);
+	assert(pinmux_decode(&msg, &decoded, &value) == ULMK_OK);
+	assert(pinmux_hw.config(0u, &decoded) == ULMK_OK && maps == 1u);
 	assert(port_k.AFR[0] == (14u << 28));
-	assert(gpio_write_level(GPIO_PIN(10u, 16u), 1) == ULMK_EINVAL);
-	assert(gpio_read_level(GPIO_PIN(11u, 1u), &level) == ULMK_EINVAL);
-	assert(gpio_write_level(GPIO_PIN(10u, 6u), 1) == ULMK_OK);
+	assert(port_k.OSPEEDR == (LL_GPIO_SPEED_FREQ_VERY_HIGH << 14));
+	msg.words[3] |= 1u << 16;
+	assert(pinmux_decode(&msg, &decoded, &value) == ULMK_EINVAL);
+	assert(gpio_write_level(0u, GPIO_PIN(10u, 16u), 1) == ULMK_EINVAL);
+	assert(gpio_read_level(0u, GPIO_PIN(11u, 1u), &level) == ULMK_EINVAL);
+	assert(gpio_write_level(0u, GPIO_PIN(10u, 6u), 1) == ULMK_OK);
 	assert(port_k.BSRR == (1u << 6) && maps == 2u);
 	port_k.IDR = 1u << 6;
-	assert(gpio_read_level(GPIO_PIN(10u, 6u), &level) == ULMK_OK);
+	assert(gpio_read_level(0u, GPIO_PIN(10u, 6u), &level) == ULMK_OK);
 	assert(level == 1 && maps == 2u);
 }
 
 static void can_wire(void)
 {
 	ulmk_msg_t msg = { .words = { 0x7ffu, 8u, 0x03020100u, 0x07060504u } };
-	can_frame_t frame;
+	ulmk_can_frame_t frame;
 
 	assert(can_unpack_send(&msg, &frame) == ULMK_OK);
 	assert(frame.data[0] == 0u && frame.data[7] == 7u);

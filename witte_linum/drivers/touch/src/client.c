@@ -1,41 +1,56 @@
 /* SPDX-License-Identifier: MIT */
 #include <stdint.h>
-#include <ulmk/microkernel.h>
-#include "touch_internal.h"
+#include <input/_protocol.h>
+#include <touch.h>
 
-static int touch_call(uint8_t n, ulmk_msg_t *msg, uint16_t *x, uint16_t *y)
+static int touch_call(uint8_t n, ulmk_msg_t *msg)
 {
-	uint32_t op = msg->label;
-	int ret;
+	ulmk_ep_t ep = touch_ep();
 
-	if (n >= TOUCH_MAX || (op != TOUCH_MSG_WAIT && (!x || !y))) {
+	if (n >= TOUCH_MAX) {
 		return ULMK_EINVAL;
 	}
-	if (g_touch_ep == ULMK_EP_INVALID) {
-		return ULMK_ESRCH;
-	}
-	ret = ulmk_ep_call(g_touch_ep, msg);
-	return ret == ULMK_OK ? touch_unpack_reply(msg, op, x, y) : ret;
+	return ep == ULMK_EP_INVALID ? ULMK_ESRCH : ulmk_ep_call(ep, msg);
 }
 
 int touch_wait(uint8_t n, uint32_t timeout_ms)
 {
-	ulmk_msg_t msg = {0};
+	ulmk_msg_t msg = input_request(INPUT_MSG_WAIT, timeout_ms);
+	int rc = touch_call(n, &msg);
 
-	touch_pack_wait(&msg, timeout_ms);
-	return touch_call(n, &msg, NULL, NULL);
+	return rc == ULMK_OK ? input_status(&msg) : rc;
+}
+
+static int read_pointer(uint8_t n, uint16_t *x, uint16_t *y, bool poll)
+{
+	ulmk_msg_t msg = input_request(poll ? INPUT_MSG_POLL : INPUT_MSG_READ, 0u);
+	struct input_sample sample;
+	int rc;
+
+	if (!x || !y) {
+		return ULMK_EINVAL;
+	}
+	rc = touch_call(n, &msg);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	rc = input_unpack_sample(&msg, poll, &sample);
+	if (rc != ULMK_OK || sample.key_code) {
+		return rc != ULMK_OK ? rc : ULMK_EINVAL;
+	}
+	if (sample.pressed) {
+		*x = sample.x;
+		*y = sample.y;
+	}
+	return poll ? sample.pressed : ULMK_OK;
 }
 
 int touch_read_xy(uint8_t n, uint16_t *x, uint16_t *y)
 {
-	ulmk_msg_t msg = { .label = TOUCH_MSG_READ_XY };
-
-	return touch_call(n, &msg, x, y);
+	return read_pointer(n, x, y, false);
 }
 
 int touch_poll(uint8_t n, uint16_t *x, uint16_t *y)
 {
-	ulmk_msg_t msg = { .label = TOUCH_MSG_POLL };
-
-	return touch_call(n, &msg, x, y);
+	return read_pointer(n, x, y, true);
 }

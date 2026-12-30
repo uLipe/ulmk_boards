@@ -6,11 +6,9 @@ BUILD ?= build
 BOARD := ../../tc275_lite
 BASE := $(BOARD)/deps/illd_tc2x/src/TC27D/BaseSw
 ILLD := $(BASE)/iLLD/TC27D/Tricore
-TESTS := $(addprefix $(BUILD)/,can gpio scanner tps smp_can)
-ifneq ($(wildcard $(CLASSES)/can/client.c),)
+TESTS := $(addprefix $(BUILD)/,can gpio button scanner tps smp_can)
 $(BUILD)/can: CPPFLAGS += -DULMK_USERSPACE_DRIVERS
 $(BUILD)/can: CLIENT := $(CLASSES)/can/client.c
-endif
 $(BUILD)/scanner: CLIENT := $(CLASSES)/i2c/client.c
 CPPFLAGS += -I$(BUILD) -I$(ULMK)/include -I$(BOARD) $(CLASS_INCLUDES) \
 	$(foreach d,can gpio i2c adc pwm pinmux,-I$(BOARD)/drivers/$(d)/include) \

@@ -1,48 +1,45 @@
 /* SPDX-License-Identifier: MIT */
-#include <stdint.h>
-#include <ulmk/microkernel.h>
+#include <ulmk/gpio.h>
 #include "gpio_internal.h"
-#include "../../common/_scalar.h"
 
-static int gpio_call(uint8_t n, ulmk_msg_t *msg, uint32_t *out)
+static bool local_device(uint8_t n, ulmk_dev_t *dev)
 {
-	if (n >= GPIO_MAX) {
-		return ULMK_ESRCH;
+	if (n >= GPIO_MAX || g_gpio_eps[n] == ULMK_EP_INVALID) {
+		return false;
 	}
-	return scalar_call(g_gpio_eps[n], msg, out);
+	*dev = (ulmk_dev_t){
+		.ep = g_gpio_eps[n], .instance = n,
+		.class = ULMK_DEV_CLASS_GPIO, .flags = ULMK_DEV_F_PURE,
+	};
+	return true;
 }
 
 int gpio_config(uint8_t n, uint16_t pin, uint32_t dir, uint32_t pull)
 {
-	ulmk_msg_t msg = gpio_request(GPIO_MSG_CONFIG, pin, dir, pull, 0u);
+	ulmk_dev_t dev;
 
-	return gpio_call(n, &msg, NULL);
+	return local_device(n, &dev) ? ulmk_gpio_config(&dev, pin, dir, pull) : ULMK_ESRCH;
 }
 
 int gpio_set(uint8_t n, uint16_t pin, int value)
 {
-	ulmk_msg_t msg = gpio_request(GPIO_MSG_SET, pin, value, 0u, 0u);
+	ulmk_dev_t dev;
 
-	return gpio_call(n, &msg, NULL);
+	return local_device(n, &dev) ? ulmk_gpio_set(&dev, pin, value) : ULMK_ESRCH;
 }
 
 int gpio_get(uint8_t n, uint16_t pin, int *value)
 {
-	ulmk_msg_t msg = gpio_request(GPIO_MSG_GET, pin, 0u, 0u, 0u);
-	uint32_t level;
-	int rc;
+	ulmk_dev_t dev;
 
-	rc = gpio_call(n, &msg, &level);
-	if (rc == ULMK_OK && value) {
-		*value = (int)level;
-	}
-	return rc;
+	return local_device(n, &dev) ? ulmk_gpio_get(&dev, pin, value) : ULMK_ESRCH;
 }
 
 int gpio_subscribe(uint8_t n, uint16_t pin, uint32_t edge,
 		   ulmk_notif_t notif, uint32_t bit)
 {
-	ulmk_msg_t msg = gpio_request(GPIO_MSG_SUBSCRIBE, pin, edge, notif, bit);
+	ulmk_dev_t dev;
 
-	return gpio_call(n, &msg, NULL);
+	return local_device(n, &dev) ?
+		ulmk_gpio_subscribe(&dev, pin, edge, notif, bit) : ULMK_ESRCH;
 }

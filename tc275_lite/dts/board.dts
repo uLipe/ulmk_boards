@@ -10,15 +10,20 @@
 	#size-cells = <1>;
 
 	ulmk-devices {
+		console {
+			compatible = "ulmk,console";
+			ulmk,resources = "ASCLIN0";
+		};
 		base {
 			compatible = "ulmk,base";
-			ulmk,resources = "ASCLIN0", "STM0";
+			ulmk,depends-on = "console";
+			ulmk,resources = "STM0";
 		};
 		uart0 {
 			compatible = "ulmk,uart";
 			ulmk,class = "UART";
 			ulmk,path = "/dev/uart0";
-			ulmk,depends-on = "base";
+			ulmk,depends-on = "console";
 			ulmk,resources = "ASCLIN0";
 		};
 		gpio0 {
@@ -27,6 +32,12 @@
 			ulmk,path = "/dev/gpio0";
 			ulmk,depends-on = "base";
 			ulmk,resources = "SCU_ERU";
+		};
+		input0 {
+			compatible = "ulmk,button";
+			ulmk,class = "INPUT";
+			ulmk,path = "/dev/input0";
+			ulmk,depends-on = "gpio0";
 		};
 		adc0 {
 			compatible = "ulmk,adc";

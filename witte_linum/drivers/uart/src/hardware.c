@@ -77,7 +77,7 @@ int uart_hw_tx(struct uart_args *a, uint8_t byte)
 	return ULMK_OK;
 }
 
-int uart_hw_rx(struct uart_args *a, uint8_t *out, int blocking)
+int uart_hw_rx(struct uart_args *a, uint8_t *out, bool blocking)
 {
 	USART_TypeDef *us = a->regs;
 	int ret;
@@ -119,9 +119,6 @@ int uart_hw_start(struct uart_args *a)
 
 int uart_hw_baud(struct uart_args *a, uint32_t baud)
 {
-	if (!baud || baud < uart_min_baud(a->pclk_hz) || baud > a->pclk_hz / 16u) {
-		return ULMK_EINVAL;
-	}
 	LL_USART_Disable((USART_TypeDef *)a->regs);
 	LL_USART_SetBaudRate((USART_TypeDef *)a->regs, a->pclk_hz, LL_USART_PRESCALER_DIV1,
 			     LL_USART_OVERSAMPLING_16, baud);
@@ -130,7 +127,6 @@ int uart_hw_baud(struct uart_args *a, uint32_t baud)
 	return ULMK_OK;
 }
 
-#ifdef ULMK_USERSPACE_DRIVERS
 int uart_hw_drain(struct uart_args *a)
 {
 	USART_TypeDef *us = a->regs;
@@ -145,4 +141,3 @@ int uart_hw_drain(struct uart_args *a)
 	}
 	return LL_USART_IsActiveFlag_TC(us) ? ULMK_OK : ULMK_ETIMEOUT;
 }
-#endif

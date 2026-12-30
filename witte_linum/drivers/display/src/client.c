@@ -1,27 +1,22 @@
 /* SPDX-License-Identifier: MIT */
-#include <stdint.h>
-#include <ulmk/microkernel.h>
-#include "display_internal.h"
+#include <display.h>
+#include <screen/_protocol.h>
 
-static int display_call(ulmk_msg_t *msg)
+static ulmk_dev_t device(void)
 {
-	int ret;
-
-	if (g_display_ep == ULMK_EP_INVALID) {
-		return ULMK_ESRCH;
-	}
-	ret = ulmk_ep_call(g_display_ep, msg);
-	return ret == ULMK_OK ? display_result(msg) : ret;
+	return (ulmk_dev_t){
+		.ep = display_ep(),
+		.class = ULMK_DEV_CLASS_SCREEN,
+		.flags = ULMK_DEV_F_PURE,
+	};
 }
 
 void *display_fb_base(void)
 {
-	void *base = (void *)(uintptr_t)ULMK_BOARD_SDRAM_BASE;
-	void *map;
+	ulmk_dev_t dev = device();
+	ulmk_screen_buffers_t buffers;
 
-	map = ulmk_mem_map(base, DISPLAY_FB_MAP_SIZE,
-			   ULMK_PERM_READ | ULMK_PERM_WRITE, ULMK_MMAP_SHARED);
-	return map == base ? map : NULL;
+	return ulmk_screen_map(&dev, &buffers) == ULMK_OK ? buffers.fb[0] : NULL;
 }
 
 uint16_t *display_fb(unsigned idx)
@@ -35,26 +30,23 @@ uint16_t *display_fb(unsigned idx)
 int display_present_rects(const void *fb, const struct display_rect *rects,
 			  uint32_t count)
 {
-	ulmk_msg_t msg = {0};
+	ulmk_dev_t dev = device();
 	uint32_t i;
-	int rc;
 
-	if (!display_valid_fb((uintptr_t)fb) || (count && !rects)) {
-		return ULMK_EINVAL;
+	if (dev.ep == ULMK_EP_INVALID) {
+		return ULMK_ESRCH;
 	}
 	if (!count) {
-		display_pack_frame(&msg, (uint32_t)(uintptr_t)fb, NULL, 1);
-		return display_call(&msg);
+		return ulmk_screen_present_rects(&dev, fb, NULL, 0u);
+	}
+	if (!rects) {
+		return ULMK_EINVAL;
 	}
 	for (i = 0u; i < count; i++) {
 		const struct display_rect *r = &rects[i];
+		ulmk_screen_rect_t rect = { r->x, r->y, r->w, r->h };
+		int rc = screen_submit_rect(&dev, fb, &rect, i == count - 1u);
 
-		if (!display_valid_rect(r->x, r->y, r->w, r->h)) {
-			return ULMK_EINVAL;
-		}
-		/* Inline geometry: the server cannot dereference the client's list. */
-		display_pack_frame(&msg, (uint32_t)(uintptr_t)fb, r, i == count - 1u);
-		rc = display_call(&msg);
 		if (rc != ULMK_OK) {
 			return rc;
 		}
@@ -69,32 +61,29 @@ int display_present(const void *fb)
 
 uint16_t *display_write(uint16_t x, uint16_t y, uint16_t w, uint16_t h)
 {
-	ulmk_msg_t msg = {0};
-	int ret;
+	ulmk_dev_t dev = device();
+	ulmk_screen_buffers_t buffers = {
+		.info = { .width = w, .height = h, .caps = ULMK_SCREEN_CAP_DIRECT },
+		.fb = { display_fb(0u), display_fb(1u) },
+	};
+	uint16_t *back;
 
-	if (x != 0u || y != 0u || w != DISPLAY_W || h != DISPLAY_H) {
+	if (x || y || w != DISPLAY_W || h != DISPLAY_H) {
 		return NULL;
 	}
-	display_pack_write(&msg);
-	ret = display_call(&msg);
-	if (ret != ULMK_OK || !display_valid_fb(display_addr(&msg))) {
-		return NULL;
-	}
-	return (uint16_t *)(uintptr_t)display_addr(&msg);
+	return ulmk_screen_back(&dev, &buffers, &back) == ULMK_OK ? back : NULL;
 }
 
 int display_flip(void)
 {
-	ulmk_msg_t msg = {0};
+	ulmk_dev_t dev = device();
 
-	msg.label = DISPLAY_MSG_FLIP;
-	return display_call(&msg);
+	return dev.ep == ULMK_EP_INVALID ? ULMK_ESRCH : ulmk_screen_present(&dev);
 }
 
 int display_on(int on)
 {
-	ulmk_msg_t msg = {0};
+	ulmk_dev_t dev = device();
 
-	display_pack_on(&msg, on);
-	return display_call(&msg);
+	return dev.ep == ULMK_EP_INVALID ? ULMK_ESRCH : ulmk_screen_blank(&dev, !on);
 }

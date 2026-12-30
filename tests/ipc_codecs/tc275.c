@@ -34,7 +34,8 @@ int test_call(ulmk_ep_t ep, ulmk_msg_t *msg)
 	} else {
 		assert(ep == 2u);
 		if (label == 2u) {
-			i2c_pack_bytes(&msg->words[1], sample.data, 8u);
+			msg->words[2] = 0x80452301u;
+			msg->words[3] = 0xffcdab89u;
 		}
 	}
 	return transport;
@@ -80,13 +81,16 @@ static void test_i2c(void)
 	uint8_t rx[8] = {0};
 
 	calls = 0u;
+	status = ULMK_OK;
 	assert(i2c_probe(0u, 0xd2u) == 0);
-	assert(sent[0].label == 1u && sent[0].words[0] == 0x52u);
+	assert(sent[0].label == 4u && sent[0].words[0] == 0x52u);
 	assert(sent[0].words[1] == 0u && sent[0].words[2] == 0u);
 	assert(i2c_write(0u, 0u, sample.data, 9u) == ULMK_EINVAL);
 	assert(i2c_read(0u, 0u, rx, 9u) == ULMK_EINVAL && calls == 1u);
+	assert(i2c_write(0u, 0x52u, NULL, 8u) == 8);
+	assert(sent[1].label == 1u && sent[1].words[1] == 8u);
+	assert(!sent[1].words[2] && !sent[1].words[3]);
 	calls = 0u;
-	status = 8;
 	assert(i2c_writeread(0u, 0x52u, sample.data, 8u, rx, 8u) == 8);
 	assert(calls == 2u && sent[0].label == 1u && sent[1].label == 2u);
 	assert(sent[0].words[2] == 0x80452301u && sent[0].words[3] == 0xffcdab89u);
@@ -94,10 +98,13 @@ static void test_i2c(void)
 	assert(!memcmp(rx, sample.data, 8u));
 	calls = 0u;
 	rx[0] = 0u;
+	status = 8;
+	assert(i2c_read(0u, 0u, rx, 8u) == ULMK_EINVAL && !rx[0]);
 	assert(i2c_read(0u, 0u, rx, 1u) == ULMK_EINVAL && !rx[0]);
+	calls = 0u;
 	status = ULMK_ESRCH;
 	assert(i2c_writeread(0u, 0u, NULL, 0u, rx, 4u) == ULMK_ESRCH);
-	assert(calls == 2u && !rx[0]);
+	assert(calls == 1u && sent[0].label == 4u && !rx[0]);
 }
 
 int main(void)

@@ -23,7 +23,9 @@ $(BUILD)/tc275: BOARD := $(TC)
 $(BUILD)/tc275: DRIVERS := can i2c
 $(BUILD)/tc275: tc275.c
 $(BUILD)/witte: BOARD := $(WL)
-$(BUILD)/witte: DRIVERS := i2c dma
+$(BUILD)/witte: DRIVERS := i2c
+$(BUILD)/witte: EXTRA := $(SERVICES)/dma/client.c
+$(BUILD)/witte: CPPFLAGS += -I$(WL)/drivers/dma/include
 $(BUILD)/witte: CPPFLAGS += -I$(WL)/drivers/pinmux/include
 $(BUILD)/witte: witte.c
 
@@ -31,7 +33,7 @@ $(TESTS): gen_config
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(BOARD) \
 		$(foreach d,$(DRIVERS),-I$(BOARD)/drivers/$(d)/include \
 			-I$(BOARD)/drivers/$(d)/src) \
-		$(@F).c $(foreach d,$(DRIVERS),$(BOARD)/drivers/$(d)/src/client.c) \
+		$(@F).c $(foreach d,$(DRIVERS),$(BOARD)/drivers/$(d)/src/client.c) $(EXTRA) \
 		-o $@
 
 run: all

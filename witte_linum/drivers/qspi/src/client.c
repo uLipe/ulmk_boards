@@ -15,6 +15,10 @@ static int read_request(uint8_t n, uint32_t label, uint32_t value,
 	if (!g_qspi_ep) {
 		return ULMK_ESRCH;
 	}
+	/*
+	 * Same CUSTOM ioctl as the manager. Its public wrapper copies only
+	 * five words; debug needs the sixth one for the CR snapshot.
+	 */
 	msg = qspi_request(label, value, len);
 	ret = ulmk_ep_call(g_qspi_ep, &msg);
 	if (ret != ULMK_OK) {
@@ -25,7 +29,7 @@ static int read_request(uint8_t n, uint32_t label, uint32_t value,
 
 int qspi_cmd_read(uint8_t n, uint8_t cmd, uint8_t *data, size_t len)
 {
-	return read_request(n, QSPI_MSG_CMD_READ, cmd, data, len, NULL, NULL);
+	return read_request(n, QSPI_IOCTL_CMD_READ, cmd, data, len, NULL, NULL);
 }
 
 int qspi_cmd_read_dbg(uint8_t n, uint8_t cmd, uint8_t *data, size_t len,
@@ -35,7 +39,7 @@ int qspi_cmd_read_dbg(uint8_t n, uint8_t cmd, uint8_t *data, size_t len,
 	if (sr_out) {
 		*sr_out = 0u;
 	}
-	return read_request(n, QSPI_MSG_CMD_READ, cmd, data, len, sr_out, &last_cr);
+	return read_request(n, QSPI_IOCTL_CMD_READ_DBG, cmd, data, len, sr_out, &last_cr);
 }
 
 uint32_t qspi_last_cr(void)
@@ -45,5 +49,5 @@ uint32_t qspi_last_cr(void)
 
 int qspi_read(uint8_t n, uint32_t addr, uint8_t *data, size_t len)
 {
-	return read_request(n, QSPI_MSG_READ, addr, data, len, NULL, NULL);
+	return read_request(n, QSPI_IOCTL_READ, addr, data, len, NULL, NULL);
 }

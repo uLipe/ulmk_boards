@@ -35,17 +35,22 @@ set(ULMK_BOARD_SOURCES
     board_console.c
     board_timer.c
     board_leds.c
+    drivers/pinmux/src/hardware.c
     drivers/pinmux/src/server.c
-    drivers/pinmux/src/client.c
+    drivers/gpio/src/hardware.c
     drivers/gpio/src/server.c
     drivers/gpio/src/client.c
+    drivers/button/src/hardware.c
+    drivers/asclin/src/hardware.c
     drivers/asclin/src/server.c
     drivers/asclin/src/client.c
     drivers/i2c/src/hardware.c
     drivers/i2c/src/server.c
     drivers/i2c/src/client.c
+    drivers/adc/src/hardware.c
     drivers/adc/src/server.c
     drivers/adc/src/client.c
+    drivers/can/src/hardware.c
     drivers/can/src/server.c
     drivers/can/src/client.c
     drivers/pwm/src/hardware.c
@@ -74,4 +79,5 @@ foreach(_src IN LISTS ULMK_BOARD_SOURCES)
     set_property(SOURCE "${_file}" APPEND PROPERTY INCLUDE_DIRECTORIES ${ULMK_BOARD_ILLD_INCLUDES})
 endforeach()
 
+set(ULMK_EXTRA_DRIVER_BINDINGS console=NONE button=INPUT)
 include("${CMAKE_CURRENT_LIST_DIR}/../common/drivers.cmake")

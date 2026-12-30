@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include <assert.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "board_ll.h"
@@ -8,6 +9,7 @@
 #define __DMB() __atomic_thread_fence(__ATOMIC_SEQ_CST)
 #include <drivers/can/src/hardware.c>
 #include <drivers/can/src/server.c>
+#include <can/server.c>
 #include "devices.inc"
 
 int ulmk_start_base(const struct ulmk_device_desc *desc,
@@ -20,11 +22,14 @@ int ulmk_start_base(const struct ulmk_device_desc *desc,
 }
 
 static FDCAN_GlobalTypeDef regs[2];
+static struct can_filter filters[CAN_MAX];
 static uint32_t ram[2 * RAM_STRIDE_WORDS];
 static uint32_t pending;
 static uint32_t waits;
 static uint32_t index_now;
 static int startup_status;
+static jmp_buf ready;
+static ulmk_msg_t startup_reply;
 
 enum event {
 	TX,
@@ -40,7 +45,7 @@ static enum event events[3];
 int gpio_config(uint8_t n, uint16_t pin, uint32_t dir, uint32_t pull)
 {
 	assert(!n && pin && dir == GPIO_DIR_OUT && !pull);
-	return ULMK_OK;
+	return startup_status;
 }
 
 int gpio_set(uint8_t n, uint16_t pin, int value)
@@ -128,7 +133,11 @@ static uint32_t start_syscall(uint32_t nr, uintptr_t a, uintptr_t b, uintptr_t c
 		return 6u + index_now;
 	case ULMK_SYS_EP_CALL_TIMEOUT:
 		assert(!g_can_eps[index_now] && c == 100u);
-		((ulmk_msg_t *)b)->words[0] = startup_status;
+		if (setjmp(ready) == 0) {
+			can_server(&instances[index_now]);
+			abort();
+		}
+		*(ulmk_msg_t *)b = startup_reply;
 		return ULMK_OK;
 	case ULMK_SYS_EP_DESTROY:
 	case ULMK_SYS_IRQ_ENABLE:
@@ -154,16 +163,17 @@ uint32_t test_syscall(uint32_t nr, uintptr_t a, uintptr_t b, uintptr_t c, uintpt
 
 	switch (nr) {
 	case ULMK_SYS_EP_RECV:
+		assert(a == 2u + index_now);
 		*(ulmk_tid_t *)c = 1u;
 		*msg = (ulmk_msg_t){0};
 		return ULMK_OK;
 	case ULMK_SYS_EP_REPLY:
-		assert(a == 1u && (int32_t)msg->words[0] == startup_status);
-		return ULMK_OK;
+		assert(a == 1u && can_status(msg, NULL) == startup_status);
+		startup_reply = *msg;
+		longjmp(ready, 1);
 	case ULMK_SYS_EP_CALL:
 		assert(a == g_can_eps[index_now]);
-		rc = dispatch(&instances[index_now].bus, msg, &reply);
-		can_set_status(&reply, rc);
+		dispatch(&instances[index_now], &filters[index_now], msg, &reply);
 		*msg = reply;
 		return ULMK_OK;
 	case ULMK_SYS_IRQ_ACK:
@@ -205,7 +215,6 @@ static ulmk_dev_t start(uint8_t n)
 	startup_status = ULMK_OK;
 	assert(desc->start(desc, &info, &binding) == ULMK_OK);
 	assert(binding.ep == 2u + n && binding.server == 6u + n);
-	assert(report_startup(binding.ep, can_hw_start(&instances[n].bus)));
 	assert(regs[n].TXBTIE == 1u && (regs[n].IE & FDCAN_IE_TCE));
 	assert(regs[n].SIDFC == (1u << 16) + n * RAM_STRIDE_WORDS * 4u);
 	assert(!(regs[n].CCCR & (FDCAN_CCCR_INIT | FDCAN_CCCR_TEST)));

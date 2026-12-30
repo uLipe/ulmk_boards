@@ -77,7 +77,7 @@ static int start_eru(void)
 	IfxScuEru_setInterruptGatingPattern(
 		IfxScuEru_OutputChannel_0,
 		IfxScuEru_InterruptGatingPattern_alwaysActive);
-	return ulmk_irq_enable(GPIO_SRPN);
+	return ulmk_irq_enable(ULMK_BOARD_IRQ_GPIO_ERU);
 }
 
 static uint32_t eru_take(uint32_t mask)

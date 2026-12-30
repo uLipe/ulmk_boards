@@ -39,6 +39,14 @@ static int backlight_on(void)
 }
 
 #ifdef ULMK_USERSPACE_DRIVERS
+int ulmk_start_base(const struct ulmk_device_desc *desc, const ulmk_boot_info_t *info,
+		    struct ulmk_device_binding *out)
+{
+	(void)desc;
+	(void)out;
+	return board_services_start(info);
+}
+
 int ulmk_start_screen(const struct ulmk_device_desc *desc,
 		      const ulmk_boot_info_t *info, struct ulmk_device_binding *out)
 {

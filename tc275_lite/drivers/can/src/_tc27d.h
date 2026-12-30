@@ -9,18 +9,6 @@
 #define CAN_MO_RX		1u
 #define CAN_BTR_500K		0x3EC9u
 
-struct can_board_cfg {
-	uint8_t tx_port;
-	uint8_t tx_pin;
-	uint8_t tx_alt;
-	uint8_t rx_port;
-	uint8_t rx_pin;
-	uint8_t rx_alti;
-	uint8_t nen_port;
-	uint8_t nen_pin;
-	uint8_t loopback;
-};
-
 struct can_hw {
 	Ifx_CAN *mcan;
 	Ifx_CAN_MO *tx;
@@ -78,24 +66,24 @@ static int pin_nen_low(uint8_t port, uint8_t pin)
 	return pinmux_set((uint16_t)((port << 8) | pin), 0);
 }
 
-static int pinmux_can(const struct can_board_cfg *cfg)
+static int pinmux_can(void)
 {
 	pinmux_cfg_t pm;
 	int rc;
 
-	pm.port  = cfg->tx_port;
-	pm.pin   = cfg->tx_pin;
+	pm.port  = ULMK_BOARD_CAN_TX_PORT;
+	pm.pin   = ULMK_BOARD_CAN_TX_PIN;
 	pm.dir   = PINMUX_DIR_OUT;
 	pm.pull  = PINMUX_PULL_NONE;
-	pm.alt   = cfg->tx_alt;
+	pm.alt   = ULMK_BOARD_CAN_TX_ALT;
 	pm.flags = 0u;
 	rc = pinmux_config(0u, &pm);
 	if (rc != ULMK_OK) {
 		return rc;
 	}
 
-	pm.port  = cfg->rx_port;
-	pm.pin   = cfg->rx_pin;
+	pm.port  = ULMK_BOARD_CAN_RX_PORT;
+	pm.pin   = ULMK_BOARD_CAN_RX_PIN;
 	pm.dir   = PINMUX_DIR_IN;
 	pm.pull  = PINMUX_PULL_UP;
 	pm.alt   = PINMUX_ALT_GPIO;
@@ -104,7 +92,7 @@ static int pinmux_can(const struct can_board_cfg *cfg)
 		return rc;
 	}
 
-	return pin_nen_low(cfg->nen_port, cfg->nen_pin);
+	return pin_nen_low(ULMK_BOARD_CAN_NEN_PORT, ULMK_BOARD_CAN_NEN_PIN);
 }
 
 static uint32_t bitrate_to_btr(uint32_t bitrate)
@@ -175,10 +163,8 @@ static int mo_init(Ifx_CAN *mcan, uint8_t index, uint8_t list)
 		ctr.B.SETTXEN1 = 1u;
 		ctr.B.SETDIR = 1u;
 	} else {
-#ifdef ULMK_USERSPACE_DRIVERS
 		/* Until a client sets a filter, accept any standard identifier. */
 		IfxMultican_MsgObj_setAcceptanceMask(mo, 0u, FALSE);
-#endif
 		IfxMultican_MsgObj_setReceiveInterruptNodePointer(mo, IfxMultican_SrcId_0);
 		IfxMultican_MsgObj_setReceiveInterrupt(mo, TRUE);
 		ctr.B.SETRXEN = 1u;
@@ -187,8 +173,7 @@ static int mo_init(Ifx_CAN *mcan, uint8_t index, uint8_t list)
 	return ULMK_OK;
 }
 
-static int hw_start(struct can_hw *hw, const struct can_board_cfg *cfg,
-		    uint32_t bitrate)
+static int hw_start(struct can_hw *hw, const struct can_bus *bus)
 {
 	Ifx_CAN *mcan = hw->mcan;
 	Ifx_CAN_N *node_tx;
@@ -207,11 +192,11 @@ static int hw_start(struct can_hw *hw, const struct can_board_cfg *cfg,
 	IfxMultican_clearMessagePendingSeletor(mcan);
 	IfxMultican_setMessageIndexMask(mcan, 0xFFFFFFFFu);
 
-	btr = bitrate_to_btr(bitrate);
+	btr = bitrate_to_btr(bus->bitrate);
 	node_tx = IfxMultican_Node_getPointer(mcan, IfxMultican_NodeId_0);
 	node_rx = IfxMultican_Node_getPointer(mcan, IfxMultican_NodeId_1);
-	node_prepare(node_tx, btr, cfg->loopback, cfg->rx_alti);
-	if (cfg->loopback) {
+	node_prepare(node_tx, btr, bus->loopback, ULMK_BOARD_CAN_RX_ALTI);
+	if (bus->loopback) {
 		node_prepare(node_rx, btr, 1, 0u);
 	}
 
@@ -221,13 +206,13 @@ static int hw_start(struct can_hw *hw, const struct can_board_cfg *cfg,
 	if (rc != ULMK_OK) {
 		return rc;
 	}
-	rc = mo_init(mcan, CAN_MO_RX, cfg->loopback ? 2u : 1u);
+	rc = mo_init(mcan, CAN_MO_RX, bus->loopback ? 2u : 1u);
 	if (rc != ULMK_OK) {
 		return rc;
 	}
 
 	node_start(node_tx);
-	if (cfg->loopback) {
+	if (bus->loopback) {
 		node_start(node_rx);
 	}
 	return ULMK_OK;
@@ -261,98 +246,18 @@ static uint32_t hw_diag(const struct can_hw *hw)
 	return d;
 }
 
-/* INT0 is shared. Clear interrupt causes, not RX data: the receive MO
- * retains NEWDAT until RECV. An expired SEND may also complete during RECV.
- */
-static int service_irq(const struct can_hw *hw, bool *sent)
-{
-	Ifx_CAN_MO_STAT status = hw->tx->STAT;
-
-	if (status.B.TXPND) {
-		mo_clr(hw->tx, IfxMultican_MsgObjStatusFlag_transmitPending);
-	}
-	if (hw->rx->STAT.B.RXPND) {
-		mo_clr(hw->rx, IfxMultican_MsgObjStatusFlag_receivePending);
-	}
-	if (sent) {
-		*sent = status.B.TXPND && !status.B.TXRQ;
-	}
-	return ulmk_irq_ack(CAN_SRPN);
-}
-
-static int prepare_tx(const struct can_hw *hw, const can_frame_t *f)
-{
-	Ifx_CAN_MO *tx = hw->tx;
-
-	if (IfxMultican_Node_getPointer(hw->mcan, IfxMultican_NodeId_0)->SR.B.BOFF) {
-		return ULMK_ECANCELED;
-	}
-	/* A timeout ends the wait, not ownership by the controller. */
-	if (tx->STAT.B.TXRQ) {
-		return ULMK_ETIMEOUT;
-	}
-	mo_clr(tx, IfxMultican_MsgObjStatusFlag_transmitPending);
-	mo_clr(tx, IfxMultican_MsgObjStatusFlag_messageValid);
-	tx->DATAL.U = can_pack_word(f->data);
-	tx->DATAH.U = can_pack_word(f->data + 4);
-	IfxMultican_MsgObj_setMessageId(tx, f->id, FALSE);
-	IfxMultican_MsgObj_setDataLengthCode(tx,
-		(IfxMultican_DataLengthCode)f->dlc);
-	mo_set(tx, IfxMultican_MsgObjStatusFlag_newData);
-	mo_set(tx, IfxMultican_MsgObjStatusFlag_messageValid);
-	return ULMK_OK;
-}
-
-/* Suppress only the INT0 request. The RX object keeps accepting frames. */
-static void rx_interrupt(const struct can_hw *hw, bool enable)
-{
-	IfxMultican_MsgObj_setReceiveInterrupt(hw->rx, enable);
-}
-
-static void request_tx(const struct can_hw *hw)
-{
-	mo_set(hw->tx, IfxMultican_MsgObjStatusFlag_transmitRequest);
-}
-
-static bool rx_available(const struct can_hw *hw)
-{
-	return hw->rx->STAT.B.NEWDAT;
-}
-
-static bool rx_pending(const struct can_hw *hw)
-{
-	return hw->rx->STAT.B.RXPND;
-}
-
-#ifdef ULMK_USERSPACE_DRIVERS
-static void hw_set_filter(const struct can_hw *hw, uint32_t id, uint32_t mask)
-{
-	Ifx_CAN_MO *rx = hw->rx;
-
-	/* Invalidate the mailbox while changing ID and mask as a pair. */
-	mo_clr(rx, IfxMultican_MsgObjStatusFlag_messageValid);
-	mo_clr(rx, IfxMultican_MsgObjStatusFlag_newData);
-	mo_clr(rx, IfxMultican_MsgObjStatusFlag_receivePending);
-	IfxMultican_MsgObj_setMessageId(rx, id, FALSE);
-	IfxMultican_MsgObj_setAcceptanceMask(rx, mask, FALSE);
-	IfxMultican_MsgObj_setMatchingId(rx, TRUE);
-	mo_set(rx, IfxMultican_MsgObjStatusFlag_messageValid);
-}
-#endif
-
 static int hw_rx_frame(const struct can_hw *hw, can_frame_t *f)
 {
 	Ifx_CAN_MO *rx = hw->rx;
 	Ifx_CAN_MO_STAT status;
-	uint32_t lo;
-	uint32_t hi;
+	uint32_t payload[2];
 
 	/* As in IfxMultican_MsgObj_readMessage, detect an overwrite while
 	 * copying. Leave a newer frame available for the next RECV.
 	 */
 	mo_clr(rx, IfxMultican_MsgObjStatusFlag_newData);
-	lo = rx->DATAL.U;
-	hi = rx->DATAH.U;
+	payload[0] = rx->DATAL.U;
+	payload[1] = rx->DATAH.U;
 	f->id = IfxMultican_MsgObj_getMessageId(rx);
 	f->dlc = (uint8_t)IfxMultican_MsgObj_getDataLengthCode(rx);
 	status = rx->STAT;
@@ -362,8 +267,7 @@ static int hw_rx_frame(const struct can_hw *hw, can_frame_t *f)
 	if (f->dlc > sizeof(f->data)) {
 		f->dlc = sizeof(f->data);
 	}
-	can_unpack_word(lo, f->data);
-	can_unpack_word(hi, f->data + 4);
+	memcpy(f->data, payload, sizeof(payload));
 	return ULMK_OK;
 }
 

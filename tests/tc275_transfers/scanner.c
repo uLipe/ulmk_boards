@@ -72,8 +72,8 @@ int test_call(ulmk_ep_t ep, ulmk_msg_t *msg)
 	struct i2c_bus bus = { .controller = (void *)&controller, .notif = 2u, .irq = 7u };
 	struct i2c_request req;
 
-	assert(opened && ep == 4u && msg->label == I2C_MSG_WRITE);
-	assert(i2c_unpack_request(msg, &req) == ULMK_OK && !req.wlen);
+	assert(opened && ep == 4u && msg->label == 4u && !msg->words[1]);
+	assert(i2c_unpack_request(msg, &req) == ULMK_OK && !req.wlen && !req.rlen);
 	assert(req.addr7 == last_probe + 1 && req.addr7 <= 0x51);
 	assert(acks == last_probe);
 	last_probe = req.addr7;

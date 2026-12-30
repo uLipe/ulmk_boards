@@ -32,7 +32,6 @@ set(ULMK_BOARD_SOURCES
 	board_hil.c
 	drivers/pinmux/src/hardware.c
 	drivers/pinmux/src/server.c
-	drivers/pinmux/src/client.c
 	drivers/gpio/src/hardware.c
 	drivers/gpio/src/server.c
 	drivers/gpio/src/client.c
@@ -50,7 +49,6 @@ set(ULMK_BOARD_SOURCES
 	drivers/adc/src/client.c
 	drivers/dma/src/hardware.c
 	drivers/dma/src/server.c
-	drivers/dma/src/client.c
 	drivers/display/src/hardware.c
 	drivers/display/src/server.c
 	drivers/display/src/client.c
@@ -92,4 +90,5 @@ foreach(_src IN LISTS ULMK_BOARD_SOURCES)
 endforeach()
 
 set(ULMK_EXTRA_DRIVER_BINDINGS screen=SCREEN touch=INPUT qspi=CUSTOM)
+set(ULMK_INTERNAL_SERVICES dma)
 include("${CMAKE_CURRENT_LIST_DIR}/../common/drivers.cmake")

@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include <dma.h>
-#include <i2c.h>
 #include <i2c/_server.h>
+#include "i2c_internal.h"
+
+_Static_assert(I2C_XFER_MAX <= DMA_XFER_MAX, "I2C phase exceeds DMA capacity");
 
 ulmk_tid_t i2c_init(uint8_t n, uint32_t bitrate_hz)
 {
@@ -19,5 +21,5 @@ ulmk_tid_t i2c_init(uint8_t n, uint32_t bitrate_hz)
 	}
 	return i2c_spawn(&attr, n, bitrate_hz, ULMK_BOARD_IRQ_I2C3_EV,
 			 ULMK_BOARD_NVIC_SRC(ULMK_BOARD_NVIC_I2C3_EV),
-			 I2C_STATUS_16);
+			 I2C_XFER_MAX);
 }

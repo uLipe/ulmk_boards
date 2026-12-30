@@ -2,16 +2,11 @@
 #ifndef UL_ASCLIN_TC27D_H
 #define UL_ASCLIN_TC27D_H
 
-#include <asclin.h>
+#include "_hardware.h"
 #include "IfxAsclin_reg.h"
 #include "Asclin/Std/IfxAsclin.h"
 
 #define ASCLIN_CLK_SETTLE	100000u
-#define ASCLIN_DENOM		3072u
-
-struct uart {
-	Ifx_ASCLIN *regs;
-};
 
 /* IfxAsclin_setClockSource waits indefinitely for CSR.CON. */
 static int set_clock(Ifx_ASCLIN *asc, IfxAsclin_ClockSource src)
@@ -26,17 +21,6 @@ static int set_clock(Ifx_ASCLIN *asc, IfxAsclin_ClockSource src)
 		}
 	}
 	return ULMK_ETIMEOUT;
-}
-
-static uint16_t baud_numerator(uint32_t baud, uint32_t fa_hz)
-{
-	uint64_t numer;
-
-	if (!baud || baud > fa_hz / 16u) {
-		return 0u;
-	}
-	numer = (uint64_t)baud * ASCLIN_DENOM * 16u + fa_hz / 2u;
-	return (uint16_t)(numer / fa_hz);
 }
 
 static void set_divider(struct uart *uart, uint16_t numer)

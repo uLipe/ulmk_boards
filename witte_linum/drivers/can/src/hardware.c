@@ -1,15 +1,15 @@
 /* SPDX-License-Identifier: MIT */
 /* CubeH7 has no FDCAN LL. Use CMSIS fields without the HAL polling runtime. */
 #include <string.h>
+#include <can.h>
+#include <can/_hardware.h>
 #include <gpio.h>
 #include <pinmux.h>
 #include "board_ll.h"
-#include "_hardware.h"
 
 #define RAM_STRIDE_WORDS	32u
 #define RX_OFFSET_WORDS		8u
 #define TX_OFFSET_WORDS		16u
-#define CAN_TX_TIMEOUT_MS	20u
 #define CAN_IRQ_EVENTS		(FDCAN_IR_RF0N | FDCAN_IR_TC | FDCAN_IR_BO)
 #define FILTER_CLASSIC		(2u << 30)
 #define FILTER_FIFO0		(1u << 27)
@@ -50,13 +50,14 @@ static int configure_pads(uint8_t n)
 	return pinmux_config(0u, &cfg);
 }
 
-void can_hw_set_filter(const struct can_bus *bus, uint32_t id, uint32_t mask)
+int can_hw_set_filter(const struct can_bus *bus, uint32_t id, uint32_t mask)
 {
 	struct can_hw *hw = &controllers[bus->index];
 
 	/* One aligned standard filter element: SFT, SFEC, SFID1, SFID2. */
 	hw->ram[0] = FILTER_CLASSIC | FILTER_FIFO0 | (id << 16) | mask;
 	__DMB();
+	return ULMK_OK;
 }
 
 static int set_init(FDCAN_GlobalTypeDef *regs, uint32_t init)
@@ -104,7 +105,10 @@ int can_hw_start(const struct can_bus *bus)
 		     (2u << FDCAN_NBTP_NTSEG2_Pos);
 	regs->RXESC = 0u;
 	regs->TXESC = 0u;
-	can_hw_set_filter(bus, 0u, 0u);
+	rc = can_hw_set_filter(bus, 0u, 0u);
+	if (rc != ULMK_OK) {
+		return rc;
+	}
 	regs->SIDFC = (offset << 2) | (1u << FDCAN_SIDFC_LSS_Pos);
 	regs->XIDFC = 0u;
 	regs->RXF0C = ((offset + RX_OFFSET_WORDS) << 2) | (1u << FDCAN_RXF0C_F0S_Pos);
@@ -126,8 +130,9 @@ int can_hw_start(const struct can_bus *bus)
 }
 
 /* IT0 is shared. Clearing RF0N does not release the FIFO element. */
-static int service_irq(const struct can_bus *bus, FDCAN_GlobalTypeDef *regs, bool *sent)
+int can_hw_service_irq(const struct can_bus *bus, bool *sent)
 {
+	FDCAN_GlobalTypeDef *regs = controllers[bus->index].regs;
 	uint32_t events = regs->IR & CAN_IRQ_EVENTS;
 	int rc;
 
@@ -142,37 +147,36 @@ static int service_irq(const struct can_bus *bus, FDCAN_GlobalTypeDef *regs, boo
 	return (regs->PSR & FDCAN_PSR_BO) ? ULMK_ECANCELED : ULMK_OK;
 }
 
-static int transmit(const struct can_bus *bus, FDCAN_GlobalTypeDef *regs)
+void can_hw_rx_interrupt(const struct can_bus *bus, bool enable)
 {
-	uint32_t bits;
-	bool sent;
-	int rc;
+	FDCAN_GlobalTypeDef *regs = controllers[bus->index].regs;
 
-	/* TXBAR resets TXBTO, not an earlier TC or its notification. */
-	rc = service_irq(bus, regs, NULL);
-	if (rc != ULMK_OK) {
-		return rc;
+	/* FIFO 0 keeps receiving while only TX and bus-off can wake IT0. */
+	if (enable) {
+		regs->IE |= FDCAN_IE_RF0NE;
+	} else {
+		regs->IE &= ~FDCAN_IE_RF0NE;
 	}
-	(void)ulmk_notif_poll(bus->irq_notif, 1u);
-	__DMB();
-	regs->TXBAR = 1u;
-	rc = ulmk_notif_wait_timeout(bus->irq_notif, 1u, &bits, CAN_TX_TIMEOUT_MS);
-	if (rc != ULMK_OK) {
-		return rc;
-	}
-	rc = service_irq(bus, regs, &sent);
-	if (rc != ULMK_OK) {
-		return rc;
-	}
-	return sent ? ULMK_OK : ULMK_ECANCELED;
 }
 
-int can_hw_send(const struct can_bus *bus, const can_frame_t *frame)
+void can_hw_request_tx(const struct can_bus *bus)
+{
+	/* TXBAR resets TXBTO, not an earlier TC or its notification. */
+	__DMB();
+	controllers[bus->index].regs->TXBAR = 1u;
+}
+
+uint32_t can_hw_diag(const struct can_bus *bus)
+{
+	(void)bus;
+	return 0u;
+}
+
+int can_hw_prepare_tx(const struct can_bus *bus, const can_frame_t *frame)
 {
 	struct can_hw *hw = &controllers[bus->index];
 	volatile uint32_t *tx = hw->ram + TX_OFFSET_WORDS;
 	uint32_t payload[2];
-	int rc;
 
 	if (hw->regs->PSR & FDCAN_PSR_BO) {
 		return ULMK_ECANCELED;
@@ -185,15 +189,12 @@ int can_hw_send(const struct can_bus *bus, const can_frame_t *frame)
 	tx[1] = (uint32_t)frame->dlc << 16;
 	tx[2] = payload[0];
 	tx[3] = payload[1];
-	/* FIFO 0 keeps receiving while only TX and bus-off can wake IT0. */
-	hw->regs->IE &= ~FDCAN_IE_RF0NE;
-	rc = transmit(bus, hw->regs);
-	hw->regs->IE |= FDCAN_IE_RF0NE;
-	return rc;
+	return ULMK_OK;
 }
 
-static int receive_one(const struct can_bus *bus, struct can_hw *hw, can_frame_t *frame)
+int can_hw_recv(const struct can_bus *bus, can_frame_t *frame)
 {
+	struct can_hw *hw = &controllers[bus->index];
 	volatile uint32_t *rx = hw->ram + RX_OFFSET_WORDS;
 	uint32_t payload[2];
 	uint32_t bits;
@@ -207,7 +208,7 @@ static int receive_one(const struct can_bus *bus, struct can_hw *hw, can_frame_t
 		if (rc != ULMK_OK) {
 			return rc;
 		}
-		rc = service_irq(bus, hw->regs, NULL);
+		rc = can_hw_service_irq(bus, NULL);
 		if (rc != ULMK_OK) {
 			return rc;
 		}
@@ -222,18 +223,5 @@ static int receive_one(const struct can_bus *bus, struct can_hw *hw, can_frame_t
 	memcpy(frame->data, payload, sizeof(payload));
 	/* Each controller owns one element in FIFO 0. */
 	hw->regs->RXF0A = 0u;
-	return service_irq(bus, hw->regs, NULL);
-}
-
-int can_hw_recv(const struct can_bus *bus, can_frame_t *frame)
-{
-	struct can_hw *hw = &controllers[bus->index];
-	uint32_t filter = hw->ram[0];
-	int rc;
-
-	/* A FIFO element may have arrived under the previous filter. */
-	do {
-		rc = receive_one(bus, hw, frame);
-	} while (rc == ULMK_OK && ((frame->id ^ (filter >> 16)) & filter & 0x7ffu));
-	return rc;
+	return can_hw_service_irq(bus, NULL);
 }

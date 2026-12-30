@@ -2,12 +2,12 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <dma/_protocol.h>
 #include <i2c.h>
-#include "dma_internal.h"
 #include <i2c/server.c>
 
 ulmk_ep_t g_dma_ep = 2u;
-static struct i2c_bus bus;
+static struct i2c_bus bus = { .max_bytes = 16u };
 static ulmk_msg_t request;
 static ulmk_msg_t jobs[8];
 static unsigned int count;
@@ -99,6 +99,10 @@ int test_call(ulmk_ep_t ep, ulmk_msg_t *msg)
 	request = *msg;
 	dispatch(&bus, &request, &reply);
 	assert(!reply.label && !reply.words[1]);
+	assert((int32_t)reply.words[0] == wait_result);
+	if (request.label == 3u && !wait_result) {
+		assert(reply.words[2] == 0x83828180u && reply.words[5] == 0xffeeddccu);
+	}
 	*msg = reply;
 	return ULMK_OK;
 }

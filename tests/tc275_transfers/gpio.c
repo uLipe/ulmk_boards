@@ -36,7 +36,19 @@ static int ack(uint8_t srpn)
 #include "_startup.h"
 #define ulmk_notif_signal signal_bits
 #define ulmk_irq_ack ack
+#include <gpio/server.c>
+#include <drivers/gpio/src/hardware.c>
 #include <drivers/gpio/src/server.c>
+
+static int do_subscribe(struct gpio_state *state, uint16_t pin, uint32_t edges,
+			ulmk_notif_t notif, uint32_t bit)
+{
+	struct gpio_request req = {
+		.pin = pin, .arg = edges, .extra = notif, .bit = bit,
+	};
+
+	return subscribe(state, &req);
+}
 
 static ulmk_tid_t init(void)
 {
@@ -45,7 +57,7 @@ static ulmk_tid_t init(void)
 
 int main(void)
 {
-	struct gpio_inst inst = {0};
+	struct gpio_state inst = { .args = &g_gpio[0] };
 	uint16_t first = GPIO_PIN(15, 4);
 	uint16_t other = GPIO_PIN(10, 7);
 	uint32_t before;
@@ -55,6 +67,8 @@ int main(void)
 	expected_resources = 1u << 23;
 	check_startup(init, g_gpio_eps);
 
+	assert(inst.args->irq == &gpio_eru && inst.args->irq_notif == 3u);
+	assert(do_subscribe(&inst, GPIO_PIN(0, 7), GPIO_EVT_BOTH, 1, 0) == ULMK_ENOTSUP);
 	assert(do_subscribe(&inst, first, GPIO_EVT_FALLING, 1, 31) == ULMK_OK);
 	assert(scu.EICR[0].B.EXIS0 == 0 && scu.EICR[0].B.FEN0 == 1);
 	before = scu.EICR[0].U;
@@ -73,11 +87,12 @@ int main(void)
 	scu.FMR.U = 0u;
 	assert(do_subscribe(&inst, GPIO_PIN(14, 3), GPIO_EVT_BOTH, 5, 0) == ULMK_ENOMEM);
 	assert(scu.EICR[0].U == before && scu.FMR.U == 0u);
-	assert(handle_irq(&inst) == ULMK_OK && acks == 1);
+	handle_irq(&inst);
+	assert(inst.irq_status == ULMK_OK && acks == 1);
 	assert(signals[1] == 0x80000000u && signals[2] == 0x80u);
 	assert(signals[3] == 2u && !(signals[4] | signals[5]));
 
-	inst = (struct gpio_inst){0};
+	inst = (struct gpio_state){ .args = &g_gpio[0] };
 	assert(do_subscribe(&inst, other, GPIO_EVT_RISING, 1, 0) == ULMK_OK);
 	assert(scu.EICR[0].B.EXIS0 == 2 && scu.EICR[0].B.REN0 == 1);
 	assert(do_subscribe(&inst, first, GPIO_EVT_RISING, 2, 1) == ULMK_EINVAL);

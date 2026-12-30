@@ -3,8 +3,12 @@
 #include <stdint.h>
 #include <ulmk/microkernel.h>
 #include <dma.h>
+#include <dma/_hardware.h>
 #include "board_ll.h"
-#include "_hardware.h"
+
+#define DMA_CACHE_LINE	32u
+
+_Static_assert(DMA_XFER_MAX <= DMA_CACHE_LINE, "DMA buffer too small");
 
 struct dma_route {
 	uintptr_t periph;
@@ -40,6 +44,9 @@ static const struct dma_route routes[DMA_MAX_SLOTS] = {
 static DMA_TypeDef *dma __attribute__((section(".user_bss")));
 static DMAMUX_Channel_TypeDef *mux __attribute__((section(".user_bss")));
 static ulmk_notif_t events[DMA_MAX_SLOTS] __attribute__((section(".user_bss")));
+/* Invalidation must not discard another slot or the channel metadata. */
+static _Alignas(DMA_CACHE_LINE) uint8_t buffers[DMA_MAX_SLOTS][DMA_CACHE_LINE]
+	__attribute__((section(".user_bss")));
 
 static int bind_stream(uint8_t slot)
 {
@@ -101,10 +108,10 @@ int dma_hw_validate(uint8_t slot, uint32_t request, uint32_t flags)
 	return ULMK_OK;
 }
 
-bool dma_hw_buffer_free(uint8_t slot)
+uint8_t *dma_hw_buffer(uint8_t slot)
 {
 	/* EN stays set during the final bus transaction of a cancelled stream. */
-	return !LL_DMA_IsEnabledStream(dma, slot);
+	return LL_DMA_IsEnabledStream(dma, slot) ? NULL : buffers[slot];
 }
 
 static int clear_stream(uint8_t slot)
@@ -118,14 +125,28 @@ static int clear_stream(uint8_t slot)
 	return ulmk_irq_ack(routes[slot].irq);
 }
 
-int dma_hw_arm(uint8_t slot, uintptr_t periph, uint8_t *buf, uint32_t len)
+int dma_hw_arm(uint8_t slot, uintptr_t periph, uint32_t len)
 {
 	const struct dma_route *route = &routes[slot];
+	uint8_t *buf = dma_hw_buffer(slot);
 	uint32_t config = LL_DMA_DIRECTION_PERIPH_TO_MEMORY;
 	int ret;
 
-	if (periph != route->periph) {
+	if (!buf) {
+		return ULMK_ECANCELED;
+	}
+	if (periph != route->periph ||
+	    ((route->flags & DMA_FLAG_MSIZE_16) && len != sizeof(uint16_t))) {
 		return ULMK_EINVAL;
+	}
+	if (route->flags & DMA_FLAG_DIR_M2P) {
+		config |= LL_DMA_DIRECTION_MEMORY_TO_PERIPH;
+		ret = ulmk_dcache_clean(buf, DMA_CACHE_LINE);
+	} else {
+		ret = ulmk_dcache_invalidate(buf, DMA_CACHE_LINE);
+	}
+	if (ret != ULMK_OK) {
+		return ret;
 	}
 	ret = clear_stream(slot);
 	if (ret != ULMK_OK) {
@@ -135,9 +156,6 @@ int dma_hw_arm(uint8_t slot, uintptr_t periph, uint8_t *buf, uint32_t len)
 	(void)ulmk_notif_poll(events[slot], 1u);
 	if (route->flags & DMA_FLAG_MINC) {
 		config |= LL_DMA_MEMORY_INCREMENT;
-	}
-	if (route->flags & DMA_FLAG_DIR_M2P) {
-		config |= LL_DMA_DIRECTION_MEMORY_TO_PERIPH;
 	}
 	if (route->flags & DMA_FLAG_PSIZE_16) {
 		config |= LL_DMA_PDATAALIGN_HALFWORD | LL_DMA_MDATAALIGN_HALFWORD;
@@ -163,7 +181,7 @@ int dma_hw_arm(uint8_t slot, uintptr_t periph, uint8_t *buf, uint32_t len)
 	return ULMK_OK;
 }
 
-int dma_hw_wait(uint8_t slot, uint32_t timeout_ms)
+int dma_hw_wait(uint8_t slot, uint32_t timeout_ms, const uint8_t **rx)
 {
 	uint32_t errors = DMA_LISR_TEIF0 | DMA_LISR_DMEIF0 | DMA_LISR_FEIF0;
 	uint32_t status;
@@ -184,5 +202,12 @@ int dma_hw_wait(uint8_t slot, uint32_t timeout_ms)
 	if (ret != ULMK_OK) {
 		return ret;
 	}
-	return dma_hw_buffer_free(slot) ? ack : ULMK_ECANCELED;
+	if (!dma_hw_buffer(slot)) {
+		return ULMK_ECANCELED;
+	}
+	if (ack != ULMK_OK || !rx) {
+		return ack;
+	}
+	*rx = buffers[slot];
+	return ulmk_dcache_invalidate(buffers[slot], DMA_CACHE_LINE);
 }

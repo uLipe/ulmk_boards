@@ -1,33 +1,22 @@
 /* SPDX-License-Identifier: MIT */
 #include <stdint.h>
-#include <ulmk/microkernel.h>
+#include <adc/_protocol.h>
 #include "adc_internal.h"
-#include "../../common/_scalar.h"
 
 int adc_config(uint8_t n)
 {
-	ulmk_msg_t msg = scalar_request(ADC_MSG_CONFIG, n);
-
 	if (n >= ADC_CH_MAX) {
 		return ULMK_EINVAL;
 	}
-	return scalar_call(g_adc_ep, &msg, NULL);
+	return adc_channel_call(g_adc_ep, ADC_MSG_CONFIG, n, NULL);
 }
 
 int adc_read(uint8_t n, uint16_t *out)
 {
-	ulmk_msg_t msg = scalar_request(ADC_MSG_READ, n);
-	uint32_t sample;
-	int ret;
-
 	if (!out || n >= ADC_CH_MAX) {
 		return ULMK_EINVAL;
 	}
-	ret = scalar_call(g_adc_ep, &msg, &sample);
-	if (ret == ULMK_OK) {
-		*out = (uint16_t)sample;
-	}
-	return ret;
+	return adc_channel_call(g_adc_ep, ADC_MSG_READ, n, out);
 }
 
 int adc_scan_all(uint16_t values[ADC_CH_MAX])

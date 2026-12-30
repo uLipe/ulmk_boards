@@ -26,11 +26,7 @@
 #define LTDC_TOTAL_W		(LTDC_ACC_ACTIVE_W + LTDC_HFP - 1u)
 #define LTDC_TOTAL_H		(LTDC_ACC_ACTIVE_H + LTDC_VFP - 1u)
 
-static LTDC_TypeDef *g_ltdc __attribute__((section(".user_bss")));
-static GPIO_TypeDef *g_disp_gpio __attribute__((section(".user_bss")));
-static ulmk_notif_t g_vsync_notif __attribute__((section(".user_bss")));
-
-static int ltdc_pinmux(void)
+static int ltdc_pinmux(struct screen_hw *hw)
 {
 	static const uint16_t masks[] = {
 		[8] = LL_GPIO_PIN_9 | LL_GPIO_PIN_10 | LL_GPIO_PIN_14 | LL_GPIO_PIN_15,
@@ -59,26 +55,27 @@ static int ltdc_pinmux(void)
 	if (rc != ULMK_OK) {
 		return rc;
 	}
-	g_disp_gpio = gpio_port(&ports, cfg.port);
-	return g_disp_gpio ? ULMK_OK : ULMK_ENOMEM;
+	hw->gpio = gpio_port(&ports, cfg.port);
+	return hw->gpio ? ULMK_OK : ULMK_ENOMEM;
 }
 
-void display_hw_on(int on)
+int display_hw_blank(struct screen_hw *hw, bool blank)
 {
 	uint32_t pin = 1u << ULMK_BOARD_DISP_ON_PIN;
 
-	if (on) {
-		LL_GPIO_SetOutputPin(g_disp_gpio, pin);
+	if (blank) {
+		LL_GPIO_ResetOutputPin(hw->gpio, pin);
 	} else {
-		LL_GPIO_ResetOutputPin(g_disp_gpio, pin);
+		LL_GPIO_SetOutputPin(hw->gpio, pin);
 	}
+	return ULMK_OK;
 }
 
-static void ltdc_layer1_cfg(uint32_t fb_addr)
+static void ltdc_layer1_cfg(LTDC_TypeDef *ltdc, uint32_t fb_addr)
 {
 	uint32_t pitch = DISPLAY_W * DISPLAY_BPP;
-	uint32_t ahbp = (g_ltdc->BPCR & LTDC_BPCR_AHBP_Msk) >> LTDC_BPCR_AHBP_Pos;
-	uint32_t avbp = (g_ltdc->BPCR & LTDC_BPCR_AVBP_Msk) >> LTDC_BPCR_AVBP_Pos;
+	uint32_t ahbp = (ltdc->BPCR & LTDC_BPCR_AHBP_Msk) >> LTDC_BPCR_AHBP_Pos;
+	uint32_t avbp = (ltdc->BPCR & LTDC_BPCR_AVBP_Msk) >> LTDC_BPCR_AVBP_Pos;
 
 	LTDC_Layer1->WHPCR = ((DISPLAY_W + ahbp) << LTDC_LxWHPCR_WHSPPOS_Pos) |
 			     ((ahbp + 1u) << LTDC_LxWHPCR_WHSTPOS_Pos);
@@ -96,25 +93,25 @@ static void ltdc_layer1_cfg(uint32_t fb_addr)
 	LTDC_Layer1->CR = LTDC_LxCR_LEN;
 }
 
-static int ltdc_start(void)
+static int ltdc_start(LTDC_TypeDef *ltdc)
 {
 	volatile uint16_t *fb = (volatile uint16_t *)(uintptr_t)ULMK_BOARD_SDRAM_BASE;
 	uint32_t n;
 	int rc;
 
-	g_ltdc->GCR = 0u;
+	ltdc->GCR = 0u;
 	LTDC_Layer2->CR = 0u;
-	g_ltdc->SSCR = (LTDC_HSYNC << LTDC_SSCR_HSW_Pos) |
+	ltdc->SSCR = (LTDC_HSYNC << LTDC_SSCR_HSW_Pos) |
 		       (LTDC_VSYNC << LTDC_SSCR_VSH_Pos);
-	g_ltdc->BPCR = (LTDC_ACC_HBP << LTDC_BPCR_AHBP_Pos) |
+	ltdc->BPCR = (LTDC_ACC_HBP << LTDC_BPCR_AHBP_Pos) |
 		       (LTDC_ACC_VBP << LTDC_BPCR_AVBP_Pos);
-	g_ltdc->AWCR = (LTDC_ACC_ACTIVE_W << LTDC_AWCR_AAW_Pos) |
+	ltdc->AWCR = (LTDC_ACC_ACTIVE_W << LTDC_AWCR_AAW_Pos) |
 		       (LTDC_ACC_ACTIVE_H << LTDC_AWCR_AAH_Pos);
-	g_ltdc->TWCR = (LTDC_TOTAL_W << LTDC_TWCR_TOTALW_Pos) |
+	ltdc->TWCR = (LTDC_TOTAL_W << LTDC_TWCR_TOTALW_Pos) |
 		       (LTDC_TOTAL_H << LTDC_TWCR_TOTALH_Pos);
-	g_ltdc->BCCR = 0x00FFFFFFu;
-	g_ltdc->IER = 0u;
-	g_ltdc->LIPCR = 0u;
+	ltdc->BCCR = 0x00FFFFFFu;
+	ltdc->IER = 0u;
+	ltdc->LIPCR = 0u;
 
 	/* Both buffers must be coherent before the first partial redraw. */
 	for (n = 0u; n < 2u * DISPLAY_FB_BYTES / sizeof(*fb); n++) {
@@ -125,52 +122,66 @@ static int ltdc_start(void)
 	if (rc != ULMK_OK) {
 		return rc;
 	}
-	ltdc_layer1_cfg(ULMK_BOARD_SDRAM_BASE);
-	g_ltdc->SRCR = LTDC_SRCR_IMR;
-	g_ltdc->GCR = LTDC_GCR_LTDCEN;
+	ltdc_layer1_cfg(ltdc, ULMK_BOARD_SDRAM_BASE);
+	ltdc->SRCR = LTDC_SRCR_IMR;
+	ltdc->GCR = LTDC_GCR_LTDCEN;
 	return ULMK_OK;
 }
 
-int display_hw_init(ulmk_notif_t vsync)
+int display_hw_init(struct screen_hw *hw)
 {
 	uint32_t rw = ULMK_PERM_READ | ULMK_PERM_WRITE;
 	int rc;
 
-	g_ltdc = ulmk_mem_map_resource(ULMK_RESOURCE_ID_LTDC, rw);
-	if (!g_ltdc || !ulmk_mem_map_resource(ULMK_RESOURCE_ID_SDRAM, rw)) {
+	hw->ltdc = ulmk_mem_map_resource(ULMK_RESOURCE_ID_LTDC, rw);
+	if (!hw->ltdc || !ulmk_mem_map_resource(ULMK_RESOURCE_ID_SDRAM, rw)) {
 		return ULMK_ENOMEM;
 	}
-	rc = ltdc_pinmux();
+	rc = ltdc_pinmux(hw);
 	if (rc != ULMK_OK) {
 		return rc;
 	}
-	g_vsync_notif = vsync;
-	return ltdc_start();
+	return ltdc_start(hw->ltdc);
 }
 
-int display_hw_present(uint32_t addr)
+int display_hw_write(struct screen_hw *hw, uint32_t back, uint16_t x, uint16_t y,
+		     const uint16_t *pixels, uint16_t count)
 {
+	uint16_t *fb = (uint16_t *)(uintptr_t)back;
+	uint32_t offset = (uint32_t)y * DISPLAY_W + x;
+	uint16_t i;
+
+	(void)hw;
+	for (i = 0u; i < count; i++) {
+		fb[offset + i] = pixels[i];
+	}
+	return ULMK_OK;
+}
+
+int display_hw_present(struct screen_hw *hw, uint32_t addr)
+{
+	LTDC_TypeDef *ltdc = hw->ltdc;
 	uint32_t bits;
 	int rc;
 	int ack;
 
 	/* Program shadow CFBAR, then wait for line 0 following the reload. */
 	LTDC_Layer1->CFBAR = addr;
-	g_ltdc->SRCR = LTDC_SRCR_VBR;
+	ltdc->SRCR = LTDC_SRCR_VBR;
 	__DSB();
-	g_ltdc->ICR = LTDC_ICR_CLIF;
+	ltdc->ICR = LTDC_ICR_CLIF;
 	rc = ulmk_irq_ack(ULMK_BOARD_IRQ_LTDC);
 	if (rc != ULMK_OK) {
 		return rc;
 	}
-	g_ltdc->IER |= LTDC_IER_LIE;
-	rc = ulmk_notif_wait_timeout(g_vsync_notif, 1u << LTDC_NOTIF_VSYNC,
+	ltdc->IER |= LTDC_IER_LIE;
+	rc = ulmk_notif_wait_timeout(hw->vsync, 1u << LTDC_NOTIF_VSYNC,
 				     &bits, LTDC_VSYNC_MS);
-	g_ltdc->IER &= ~LTDC_IER_LIE;
-	if (rc == ULMK_OK && !(g_ltdc->ISR & LTDC_ISR_LIF)) {
+	ltdc->IER &= ~LTDC_IER_LIE;
+	if (rc == ULMK_OK && !(ltdc->ISR & LTDC_ISR_LIF)) {
 		rc = ULMK_ETIMEOUT;
 	}
-	g_ltdc->ICR = LTDC_ICR_CLIF;
+	ltdc->ICR = LTDC_ICR_CLIF;
 	ack = ulmk_irq_ack(ULMK_BOARD_IRQ_LTDC);
 	return rc == ULMK_OK ? ack : rc;
 }

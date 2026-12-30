@@ -4,10 +4,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ulmk/driver.h>
 #include <ulmk/microkernel.h>
 #include <pinmux.h>
 #include <board_ll.h>
-#include "drivers/dma/src/dma_internal.h"
+#include <dma/_protocol.h>
 #include "drivers/qspi/src/qspi_internal.h"
 
 #define ADC_DR	(ULMK_BOARD_ADC1_BASE + offsetof(ADC_TypeDef, DR))
@@ -30,11 +31,13 @@ static uint32_t bound[32];
 static uint32_t pending[32];
 static uint32_t cache_clean;
 static uint32_t cache_inv;
+static bool fail_cache;
 static uint32_t budget;
 static uint32_t irq_waits;
 static uint32_t qspi_aborts;
 static uint32_t pads;
 static uint32_t pad_fail;
+static uint32_t pad_calls;
 static uint32_t pops;
 static bool arm_fails;
 static bool early_tc;
@@ -96,6 +99,7 @@ uint8_t test_pop(volatile void *address)
 
 int pinmux_config(uint8_t n, const pinmux_cfg_t *cfg)
 {
+	pad_calls++;
 	assert(!n && cfg->pull == PINMUX_PULL_UP);
 	assert(cfg->flags == PINMUX_F_VERY_HIGH_SPEED);
 	if (cfg->port == 6u) {
@@ -279,13 +283,13 @@ uint32_t test_syscall(uint32_t nr, uintptr_t a, uintptr_t b, uintptr_t c, uintpt
 		return wait_irq(a, (uint32_t *)c, d);
 	case ULMK_SYS_DCACHE_CLEAN:
 	case ULMK_SYS_DCACHE_INVALIDATE:
-		assert(active && !(a % 32u) && b == 32u);
+		assert(active == g_dma_ep && !(a % 32u) && b == 32u);
 		if (nr == ULMK_SYS_DCACHE_CLEAN) {
 			cache_clean++;
 		} else {
 			cache_inv++;
 		}
-		return ULMK_OK;
+		return fail_cache ? ULMK_EPERM : ULMK_OK;
 	case ULMK_SYS_SLEEP:
 		assert(active == g_qspi_ep && a == 2u);
 		return ULMK_OK;
@@ -294,8 +298,20 @@ uint32_t test_syscall(uint32_t nr, uintptr_t a, uintptr_t b, uintptr_t c, uintpt
 	}
 }
 
-static void test_start(void)
+int ulmk_start_base(const struct ulmk_device_desc *desc, const ulmk_boot_info_t *info,
+		    struct ulmk_device_binding *out)
 {
+	(void)out;
+	assert(!desc->path && info->resources);
+	return ULMK_OK;
+}
+
+static void test_start(bool profile)
+{
+	static const ulmk_boot_resource_t resources[ULMK_RESOURCE_LIMIT];
+	const ulmk_boot_info_t info = { .resources = resources, .resource_mask = UINT64_MAX };
+	uint8_t data;
+
 	fail_spawn = 1u;
 	assert(!dma_init() && !qspi_init(0u) && !ep_count);
 	fail_spawn = 0u;
@@ -317,6 +333,7 @@ static void test_start(void)
 					    (UINT64_C(1) << ULMK_RESOURCE_ID_DMAMUX1)));
 	fail_map = ULMK_RESOURCE_ID_QSPI;
 	assert(!qspi_init(0u) && !g_qspi_ep && !pads);
+	assert(qspi_read(0u, 0u, &data, 1u) == ULMK_ESRCH);
 	fail_map = 0u;
 	pad_fail = 1u;
 	assert(!qspi_init(0u) && !g_qspi_ep && !qspi.CR);
@@ -327,7 +344,12 @@ static void test_start(void)
 	fail_enable = ULMK_BOARD_IRQ_QSPI;
 	assert(!qspi_init(0u) && !g_qspi_ep && next_notif == 4u);
 	fail_enable = 0u;
-	assert(qspi_init(0u) == 102u && !qspi_init(1u));
+	if (profile) {
+		assert(ulmk_device_manager_init(&info) == ULMK_OK);
+	} else {
+		assert(qspi_init(0u) == 102u);
+	}
+	assert(g_qspi_ep == 2u && !qspi_init(1u) && !qspi_init(0u) && ep_count == 2u);
 	assert(maps[ULMK_RESOURCE_ID_QSPI] == 2u && pads == 0x3fu);
 	assert(threads[2].resource_mask == UINT64_C(1) << ULMK_RESOURCE_ID_QSPI);
 }
@@ -418,6 +440,76 @@ static void test_delayed_stop(void)
 	assert(buf[0] == 0x11u);
 }
 
+static void test_dma_errors(void)
+{
+	const uint8_t tx[] = { 0xadu, 0x51u };
+	uint8_t data[2] = { 0x55u };
+	ulmk_msg_t msg;
+
+	dma_pack_load(&msg, 1u, 1u, tx, 1u);
+	assert(!ulmk_ep_call(g_dma_ep, &msg) && dma_status(&msg) == ULMK_EINVAL);
+	dma_pack_load(&msg, 1u, 0u, tx, 1u);
+	assert(!ulmk_ep_call(g_dma_ep, &msg) && dma_status(&msg) == ULMK_OK);
+	sender++;
+	assert(dma_arm(1u, TX_DR, tx, 2u) == ULMK_EPERM);
+	assert(dma_channel_close(1u) == ULMK_EPERM);
+	sender--;
+	fail_cache = true;
+	assert(dma_arm(1u, TX_DR, tx, 2u) == ULMK_EPERM);
+	assert(dma_arm(2u, RX_DR, NULL, 2u) == ULMK_EPERM);
+	assert(!(controller.stream[1].CR & DMA_SxCR_EN));
+	assert(!(controller.stream[2].CR & DMA_SxCR_EN));
+	fail_cache = false;
+	assert(dma_arm(2u, RX_DR, NULL, 2u) == ULMK_OK);
+	fail_cache = true;
+	assert(dma_wait(2u, data, 2u, 5u) == ULMK_EPERM && data[0] == 0x55u);
+	fail_cache = false;
+	assert(dma_xfer_read(2u, RX_DR, data, 2u, 5u) == ULMK_OK && data[1] == 0x81u);
+}
+
+static void test_custom(void)
+{
+	ulmk_dev_t flash;
+	uint32_t args[5] = { 0 };
+	uint32_t before = pad_calls;
+	uint32_t waits = irq_waits;
+	uint8_t data[16];
+	int rc;
+
+	assert(ulmk_device_open("/dev/qspi0", &flash) == ULMK_OK);
+	assert(flash.ep == g_qspi_ep && flash.server == 102u && !flash.flags);
+	assert(flash.class == ULMK_DEV_CLASS_NONE && !flash.instance);
+	assert(ulmk_ioctl(&flash, 0x41ffu, args, 5u) == ULMK_ENOTSUP);
+	assert(ulmk_read(&flash, data, 4u) == ULMK_ENOTSUP);
+	args[0] = ULMK_BOARD_QSPI_FLASH_SIZE - 1u;
+	args[1] = 2u;
+	assert(ulmk_ioctl(&flash, QSPI_IOCTL_READ, args, 5u) == ULMK_EINVAL);
+	assert(irq_waits == waits && pad_calls == before);
+	assert(ulmk_ioctl(&flash, QSPI_IOCTL_JEDEC, args, 4u) == ULMK_OK);
+	assert(!args[0] && args[1] == 0xc2c1c0u && (args[2] & QUADSPI_SR_TCF));
+	assert(args[3] == qspi.CR && irq_waits == waits + 5u);
+	args[0] = 0x123456u;
+	args[1] = 16u;
+	assert(ulmk_ioctl(&flash, QSPI_IOCTL_READ, args, 5u) == ULMK_OK);
+	assert(qspi.AR == 0x123456u && args[1] == 0xc3c2c1c0u && args[4] == 0xcfcecdccu);
+	args[0] = 5u;
+	args[1] = 16u;
+	assert(ulmk_ioctl(&flash, QSPI_IOCTL_CMD_READ, args, 5u) == ULMK_OK);
+	assert((qspi.CCR & 0xffu) == 5u && args[4] == 0xcfcecdccu);
+	args[0] = 5u;
+	args[1] = 16u;
+	rc = ulmk_ioctl(&flash, QSPI_IOCTL_CMD_READ_DBG, args, 5u);
+	assert(rc == (int)(QUADSPI_SR_TCF | (16u << QUADSPI_SR_FLEVEL_Pos)));
+	assert(args[0] == (uint32_t)rc && args[4] == 0xcfcecdccu);
+	assert(qspi_cmd_read(0u, 5u, data, 16u) == ULMK_OK && data[15] == 0xcfu);
+	outcome = ERROR_IRQ;
+	assert(ulmk_ioctl(&flash, QSPI_IOCTL_JEDEC, args, 4u) == ULMK_ECANCELED);
+	assert(!args[1] && (args[2] & QUADSPI_SR_TEF) && args[3] == qspi.CR);
+	outcome = COMPLETE;
+	assert(ulmk_device_close(&flash) == ULMK_OK);
+	assert(!flash.ep && ep_count == 2u && pad_calls == before);
+}
+
 static void test_qspi(void)
 {
 	static const size_t sizes[] = { 12u, 13u, 16u };
@@ -425,7 +517,7 @@ static void test_qspi(void)
 	uint32_t sr;
 	size_t i;
 	size_t j;
-	ulmk_msg_t msg = { .label = QSPI_MSG_CMD_READ, .words = { 0x100u, 1u } };
+	ulmk_msg_t msg = { .label = QSPI_IOCTL_CMD_READ, .words = { 0x100u, 1u } };
 
 	assert(!ulmk_ep_call(g_qspi_ep, &msg) && (int32_t)msg.words[0] == ULMK_EINVAL);
 	assert(qspi_read(1u, 0u, data, 1u) == ULMK_EINVAL);
@@ -450,9 +542,11 @@ static void test_qspi(void)
 	outcome = ERROR_IRQ;
 	assert(qspi_cmd_read_dbg(0u, 5u, data, 16u, &sr) == ULMK_ECANCELED);
 	assert((sr & QUADSPI_SR_TEF) && data[0] == 0x55u && !qspi.SR);
+	assert(qspi_last_cr() == qspi.CR);
 	outcome = TIMEOUT;
 	assert(qspi_cmd_read_dbg(0u, 5u, data, 12u, &sr) == ULMK_ETIMEOUT);
 	assert(sr == QUADSPI_SR_BUSY && qspi_aborts == 1u && !qspi.SR);
+	assert(qspi_last_cr() == qspi.CR);
 	abort_fails = true;
 	assert(qspi_read(0u, 0u, data, 3u) == ULMK_ETIMEOUT && qspi_aborts == 2u);
 	assert(qspi.CR & QUADSPI_CR_ABORT);
@@ -463,12 +557,18 @@ static void test_qspi(void)
 	assert(data[15] == 0xcfu && !qspi.SR);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-	test_start();
+	bool profile = argc == 2 && !strcmp(argv[1], "profile");
+
+	test_start(profile);
 	test_adc();
 	test_i2c_dma();
 	test_delayed_stop();
+	test_dma_errors();
+	if (profile) {
+		test_custom();
+	}
 	test_qspi();
 	puts("Linum DMA + QUADSPI: PASS");
 	return 0;

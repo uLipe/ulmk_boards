@@ -2,6 +2,7 @@
 set(bsp "@BSP@")
 # Resolve driver-private includes against the kit, then use the AMP inventory.
 set(ULMK_CHIP_DIR "${bsp}")
+set(ULMK_AMP_CONSOLE ON)
 include("${bsp}/board.cmake")
 set(ULMK_CHIP_DIR "${CMAKE_CURRENT_LIST_DIR}")
 

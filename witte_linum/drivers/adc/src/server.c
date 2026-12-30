@@ -3,13 +3,10 @@
 #include <ulmk/microkernel.h>
 #ifdef ULMK_USERSPACE_DRIVERS
 #include <ulmk/driver.h>
-#include "../../../../common/_caps.h"
-#define ADC_MSG_CAPS		3u
 #endif
 #include <dma.h>
 #include "_hardware.h"
 #include "adc_internal.h"
-#include "../../common/_scalar.h"
 #include "../../common/_startup.h"
 
 #define ADC_STACK_SIZE 2048u
@@ -17,44 +14,18 @@
 ulmk_ep_t g_adc_ep;
 static ulmk_notif_t ready_irq __attribute__((section(".user_bss")));
 
-static ulmk_msg_t dispatch(const ulmk_msg_t *msg)
+static void adc_hw_entry(void *arg)
 {
-	uint32_t channel = scalar_argument(msg);
-	uint16_t sample = 0u;
-	int rc = ULMK_EINVAL;
-
-#ifdef ULMK_USERSPACE_DRIVERS
-	if (msg->label == ADC_MSG_CAPS) {
-		return adc_caps_reply(ADC_CH_MAX, 16u, 0u);
-	}
-#endif
-	if (channel < ADC_CH_MAX && msg->label == ADC_MSG_CONFIG) {
-		rc = adc_configure_pad(channel);
-	} else if (channel < ADC_CH_MAX && msg->label == ADC_MSG_READ) {
-		rc = adc_one_shot(channel, &sample);
-	}
-	return scalar_reply(rc, sample);
-}
-
-static void adc_server(void *arg)
-{
+	static const ulmk_adc_caps_t caps = {
+		.channels = ADC_CH_MAX, .resolution_bits = 16u,
+	};
 	ulmk_ep_t ep = (ulmk_ep_t)(uintptr_t)arg;
-	ulmk_msg_t msg;
-	ulmk_msg_t reply;
-	ulmk_tid_t sender;
+	struct adc_hw hw;
 
-	if (!report_startup(ep, adc_prepare(ready_irq))) {
+	if (!report_startup(ep, adc_prepare(&hw, ready_irq))) {
 		ulmk_thread_exit();
 	}
-	for (;;) {
-		if (ulmk_ep_recv(ep, &msg, &sender) != ULMK_OK) {
-			continue;
-		}
-		reply = dispatch(&msg);
-		if (ulmk_ep_reply(sender, &reply) != ULMK_OK) {
-			continue;
-		}
-	}
+	adc_serve(ep, &hw, &caps);
 }
 
 ulmk_tid_t adc_init(uint8_t n)
@@ -82,7 +53,7 @@ ulmk_tid_t adc_init(uint8_t n)
 		return ULMK_TID_INVALID;
 	}
 	attr.name = "adc";
-	attr.entry = adc_server;
+	attr.entry = adc_hw_entry;
 	attr.arg = (void *)(uintptr_t)ep;
 	attr.priority = 2u;
 	attr.stack_size = ADC_STACK_SIZE;
