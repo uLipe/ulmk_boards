@@ -1,0 +1,60 @@
+name: BSP tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  bsp-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ulmk_boards
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        id: kernel
+        with:
+          repository: uLipe/ulmk_microkernel
+          path: ulmk
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: uLipe/ulmk_userspace_drivers
+          path: ulmk_userspace_drivers
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Infineon/illd_release_tc2x
+          ref: V1.22.0
+          path: ulmk_boards/tc275_lite/deps/illd_tc2x
+          persist-credentials: false
+          sparse-checkout: |
+            src/TC27D
+            examples/BaseFramework_TC27D/0_Src/AppSw/CpuGeneric/Config
+
+      - name: Fetch Linum dependencies
+        run: bash ulmk_boards/witte_linum/deps/fetch.sh
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run BSP mocks with the kernel dev image
+        env:
+          IMAGE: ghcr.io/ulipe/ulmk_microkernel:sha-${{ steps.kernel.outputs.commit }}
+        run: |
+          docker pull "$IMAGE"
+          docker tag "$IMAGE" ulipe-microkernel:dev
+          bash ulmk_boards/tests/run-docker.sh
