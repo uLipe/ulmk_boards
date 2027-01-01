@@ -152,10 +152,12 @@ static void periph_clocks(void)
 	LL_AHB4_GRP1_EnableClock(LL_AHB4_GRP1_PERIPH_GPIOI);
 	LL_AHB4_GRP1_EnableClock(LL_AHB4_GRP1_PERIPH_GPIOJ);
 	LL_AHB4_GRP1_EnableClock(LL_AHB4_GRP1_PERIPH_GPIOK);
+	/* doc:start adc-clocks */
 	LL_AHB1_GRP1_EnableClock(LL_AHB1_GRP1_PERIPH_DMA1);
 	LL_AHB1_GRP1_EnableClock(LL_AHB1_GRP1_PERIPH_ADC12);
 	/* Sync ADC to AHB (HCLK/2) — avoids needing a separate ker_ck source. */
 	LL_RCC_SetADCClockSource(LL_RCC_ADC_CLKSOURCE_CLKP);
+	/* doc:end adc-clocks */
 	LL_AHB3_GRP1_EnableClock(LL_AHB3_GRP1_PERIPH_FMC);
 	LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_USART1);
 	LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_TIM4);
@@ -418,6 +420,7 @@ void ulmk_board_init(void)
 	LL_DBGMCU_EnableD1DebugInStopMode();
 	LL_DBGMCU_EnableD1DebugInStandbyMode();
 
+	/* doc:start boot-clock */
 	fault = clock_init_480mhz();
 	if (fault != CLOCK_OK) {
 		mark[1] = fault;
@@ -427,6 +430,7 @@ void ulmk_board_init(void)
 		}
 	}
 	periph_clocks();
+	/* doc:end boot-clock */
 	LL_APB3_GRP1_DisableClock(LL_APB3_GRP1_PERIPH_LTDC);
 	if (LL_AHB4_GRP1_IsEnabledClock(LL_AHB4_GRP1_PERIPH_GPIOB) &&
 	    LL_APB2_GRP1_IsEnabledClock(LL_APB2_GRP1_PERIPH_USART1)) {
@@ -443,6 +447,7 @@ void ulmk_board_init(void)
 	}
 }
 
+/* doc:start ready */
 uint64_t ulmk_board_ready_resources(void)
 {
 	const volatile uint32_t *mark = (const volatile uint32_t *)ULMK_DT_SDRAM_MARK_BASE;
@@ -458,3 +463,4 @@ uint64_t ulmk_board_ready_resources(void)
 	}
 	return ready;
 }
+/* doc:end ready */

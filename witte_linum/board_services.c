@@ -160,6 +160,7 @@ int board_panel_init(const ulmk_boot_info_t *info, uint32_t services)
 	return rc;
 }
 
+/* doc:start services */
 int board_services_start(const ulmk_boot_info_t *info)
 {
 	int rc;
@@ -183,3 +184,4 @@ void board_services_init(const ulmk_boot_info_t *info)
 		ulmk_thread_exit();
 	}
 }
+/* doc:end services */

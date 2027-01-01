@@ -22,6 +22,7 @@ static int close_flash(void *ctx)
 	return ULMK_OK;
 }
 
+/* doc:start custom */
 static int read_flash(void *ctx, uint32_t req, uint32_t *args, uint32_t count)
 {
 	struct qspi_status status = { 0 };
@@ -53,6 +54,7 @@ static void qspi_server(void *arg)
 
 	ulmk_dev_serve((ulmk_ep_t)arg, &ops, NULL);
 }
+/* doc:end custom */
 
 static int start_flash(uint8_t n)
 {

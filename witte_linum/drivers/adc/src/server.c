@@ -14,6 +14,7 @@
 ulmk_ep_t g_adc_ep;
 static ulmk_notif_t ready_irq __attribute__((section(".user_bss")));
 
+/* doc:start entry */
 static void adc_hw_entry(void *arg)
 {
 	static const ulmk_adc_caps_t caps = {
@@ -27,7 +28,9 @@ static void adc_hw_entry(void *arg)
 	}
 	adc_serve(ep, &hw, &caps);
 }
+/* doc:end entry */
 
+/* doc:start start */
 ulmk_tid_t adc_init(uint8_t n)
 {
 	ulmk_thread_attr_t attr = {0};
@@ -70,8 +73,10 @@ ulmk_tid_t adc_init(uint8_t n)
 	g_adc_ep = ep;
 	return tid;
 }
+/* doc:end start */
 
 #ifdef ULMK_USERSPACE_DRIVERS
+/* doc:start binding */
 int ulmk_start_adc(const struct ulmk_device_desc *desc, const ulmk_boot_info_t *info,
 		   struct ulmk_device_binding *out)
 {
@@ -89,4 +94,5 @@ int ulmk_start_adc(const struct ulmk_device_desc *desc, const ulmk_boot_info_t *
 	out->ep = g_adc_ep;
 	return ULMK_OK;
 }
+/* doc:end binding */
 #endif

@@ -2,6 +2,7 @@
 #
 # witte_linum/board.cmake — Witte Technology Linum (STM32H753ZI).
 
+# doc:start cpu
 set(UL_BOARD_ARCH "arm")
 set(UL_BOARD_USES_COMMON 1)
 set(ULMK_BOARD_CPU "cortex-m7")
@@ -11,6 +12,7 @@ set(ULMK_BOARD_CPU "cortex-m7")
 # ABI follows ULMK_CONFIG_FPU.
 include("${_ULMK_REPO_ROOT}/cmake/arm_fpu.cmake")
 ulmk_arm_float_flags(cortex-m7 fpv5-d16)
+# doc:end cpu
 
 include("${CMAKE_CURRENT_LIST_DIR}/deps/stm32ll.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/deps/rtt.cmake")
@@ -44,9 +46,11 @@ set(ULMK_BOARD_SOURCES
 	drivers/can/src/hardware.c
 	drivers/can/src/server.c
 	drivers/can/src/client.c
+	# doc:start adc-sources
 	drivers/adc/src/hardware.c
 	drivers/adc/src/server.c
 	drivers/adc/src/client.c
+	# doc:end adc-sources
 	drivers/dma/src/hardware.c
 	drivers/dma/src/server.c
 	drivers/display/src/hardware.c
@@ -89,6 +93,8 @@ foreach(_src IN LISTS ULMK_BOARD_SOURCES)
 		${ULMK_BOARD_STM32_INCLUDES})
 endforeach()
 
+# doc:start bindings
 set(ULMK_EXTRA_DRIVER_BINDINGS screen=SCREEN touch=INPUT qspi=CUSTOM)
 set(ULMK_INTERNAL_SERVICES dma)
 include("${CMAKE_CURRENT_LIST_DIR}/../common/drivers.cmake")
+# doc:end bindings

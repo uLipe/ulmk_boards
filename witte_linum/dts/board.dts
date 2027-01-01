@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+/* doc:start kernel-banks */
 /include/ "zephyr.dts"
 
 /* The STM32 bindings already use CPU physical addresses. */
@@ -10,6 +11,7 @@
 	ulmk,name = "KERNEL_RAM";
 	reg = <0x24000000 0x60000>;
 };
+/* doc:end kernel-banks */
 
 / {
 	ulmk-devices {
@@ -32,6 +34,7 @@
 			ulmk,resources = "USART1";
 			ulmk,config = <115200>;
 		};
+		/* doc:start adc-device */
 		adc0 {
 			compatible = "ulmk,adc";
 			ulmk,class = "ADC";
@@ -39,6 +42,7 @@
 			ulmk,depends-on = "base";
 			ulmk,resources = "ADC1", "DMA1", "DMAMUX1";
 		};
+		/* doc:end adc-device */
 		can0 {
 			compatible = "ulmk,can";
 			ulmk,class = "CAN";
@@ -85,6 +89,7 @@
 			ulmk,depends-on = "i2c0";
 			ulmk,resources = "EXTI", "SYSCFG";
 		};
+		/* doc:start qspi-device */
 		qspi0 {
 			compatible = "ulmk,qspi";
 			ulmk,custom;
@@ -92,8 +97,10 @@
 			ulmk,depends-on = "base";
 			ulmk,resources = "QSPI";
 		};
+		/* doc:end qspi-device */
 	};
 
+	/* doc:start shared-reserved */
 	memory@24060000 {
 		device_type = "memory";
 		reg = <0x24060000 0x1ff00>;
@@ -116,6 +123,7 @@
 		ulmk,name = "PERIPH";
 		reg = <0x40000000 0x20000000>;
 	};
+	/* doc:end shared-reserved */
 
 	syscon@58000400 {
 		ulmk,name = "SYSCFG";
@@ -153,12 +161,14 @@
 	ulmk,requires-probe;
 };
 &i2c3 { ulmk,name = "I2C3"; ulmk,id = <5>; ulmk,kind = "mmio"; };
+/* doc:start adc-resource */
 &adc1 {
 	status = "okay";
 	ulmk,name = "ADC1";
 	ulmk,id = <6>;
 	ulmk,kind = "mmio";
 };
+/* doc:end adc-resource */
 &timers2 {
 	status = "okay";
 	ulmk,name = "TIM2";

@@ -8,6 +8,7 @@
 #define ADC_DMA_WAIT_MS 100u
 #define ADC_READY_MS 10u
 
+/* doc:start pads */
 struct adc_pad {
 	uint8_t port;
 	uint8_t pin;
@@ -31,7 +32,9 @@ int adc_hw_configure(struct adc_hw *hw, uint8_t n)
 	pad.pin = g_pads[n].pin;
 	return pinmux_config(0u, &pad);
 }
+/* doc:end pads */
 
+/* doc:start prepare */
 int adc_prepare(struct adc_hw *hw, ulmk_notif_t ready)
 {
 	ADC_TypeDef *adc;
@@ -67,7 +70,9 @@ int adc_prepare(struct adc_hw *hw, ulmk_notif_t ready)
 	ack = ulmk_irq_ack(ULMK_BOARD_IRQ_ADC);
 	return rc != ULMK_OK ? rc : ack;
 }
+/* doc:end prepare */
 
+/* doc:start convert */
 int adc_hw_drain(struct adc_hw *hw)
 {
 	ADC_TypeDef *adc = hw->regs;
@@ -107,3 +112,4 @@ int adc_hw_convert(struct adc_hw *hw, uint8_t n, uint16_t *out)
 	}
 	return ret;
 }
+/* doc:end convert */
