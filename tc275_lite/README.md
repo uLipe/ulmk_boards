@@ -32,8 +32,8 @@ python3 tools/dev.py build --board "$BOARD" --clean \
 ```
 
 The output is `$ELF`, without an `.elf` suffix. Stop here if you only
-want to build. [board.cmake](board.cmake) supplies the BSP, not an
-application entry point. The selected [component](components/board_can_loopback/CMakeLists.txt)
+want to build. `board.cmake` supplies the BSP, not an
+application entry point. The selected `component`
 provides the only `ROOT_THREAD`. The default image runs on CPU0 (UP).
 
 ## Flash and read the echo
@@ -69,9 +69,9 @@ loopback and the receive path, not external wiring or termination.
 
 If there is no output, check the VCOM and baud rate before debugging CAN.
 A transmit line alone does not confirm reception. For errors such as
-`can_send failed`, follow the [root thread](components/board_can_loopback/src/root_thread.c)
-into the [MultiCAN backend](drivers/can/src/hardware.c). The kit uses a userspace
-[console](board_console.c); [kernel printk](board_printk_stub.c) is silent.
+`can_send failed`, follow the root thread
+into the MultiCAN backend. The kit uses a userspace
+`console`; kernel printk is silent.
 
 ## Choose the next task
 
@@ -86,3 +86,12 @@ Following the cross-board tutorials? Continue with [first boot and LED timing](.
 | Investigate boot or debugging | [Host troubleshooting](scripts/README-openocd.md) · [OpenOCD targets](openocd/README.md) · [Patch maintenance](openocd/patches/README.md) |
 | Validate an image or compare latencies | [UP/SMP silicon suite, board checks and benchmarks](scripts/README.md) |
 | Run on several cores | [One kernel on CPU0/1/2 (SMP)](components/README.md#one-kernel-on-three-cores) · [Independent kernels on CPU0 and CPU2 (AMP)](amp/README.md) |
+
+## Reference
+
+- [`board.cmake`](board.cmake)
+- [`components/board_can_loopback/CMakeLists.txt`](components/board_can_loopback/CMakeLists.txt) — component
+- [`components/board_can_loopback/src/root_thread.c`](components/board_can_loopback/src/root_thread.c) — root thread
+- [`drivers/can/src/hardware.c`](drivers/can/src/hardware.c) — MultiCAN backend
+- [`board_console.c`](board_console.c) — console
+- [`board_printk_stub.c`](board_printk_stub.c) — kernel printk

@@ -39,11 +39,11 @@ remain under IFASLL in the ignored directory, separate from the MIT BSP.
 
 ## Know which code can run at boot
 
-[Ifx_Cfg.h](Ifx_Cfg.h) selects the 20 MHz crystal and 200 MHz PLL and
+`Ifx_Cfg.h` selects the 20 MHz crystal and 200 MHz PLL and
 leaves linker symbols to ulmk. Keep these settings consistent with
-[board_config.h](../board_config.h).
+`board_config.h`.
 
-- Before `.data` relocation, [board_init.c](../board_init.c) uses
+- Before `.data` relocation, `board_init.c` uses
   `IfxScuWdt_*Inline` password/EndInit helpers and `IfxScu_cfg.h` PLL and
   flash timing constants. It enables module clocks under EndInit; it
   does not run the full `IfxScuCcu.c` initialization.
@@ -51,9 +51,16 @@ leaves linker symbols to ulmk. Keep these settings consistent with
   `IFX_INLINE` helpers. Full `IfxPort.c`, `IfxAsclin.c` and `IfxI2c.c`
   paths can reach `mfcr` through watchdog helpers and trap at
   `ULMK_PRIV_DRIVER`.
-- [illd.cmake](illd.cmake) requires `IfxScuEru.c` for ERU routing. The
+- `illd.cmake` requires `IfxScuEru.c` for ERU routing. The
   BSP supplies the pin assignments; installing extra iLLD pin tables does
   not change the set of sources. Check the privilege
   requirements of any new dependency when updating iLLD. Then repeat
   the [board checks](../scripts/README.md), including unrelated peripherals
   that share the clock setup.
+
+## Reference
+
+- [`Ifx_Cfg.h`](Ifx_Cfg.h)
+- [`board_config.h`](../board_config.h)
+- [`board_init.c`](../board_init.c)
+- [`illd.cmake`](illd.cmake)

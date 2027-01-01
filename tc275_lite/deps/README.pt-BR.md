@@ -39,11 +39,11 @@ fica sob IFASLL no diretório ignorado pelo Git, separado do BSP sob MIT.
 
 ## Entender o que pode executar no boot
 
-[Ifx_Cfg.h](Ifx_Cfg.h) seleciona o cristal de 20 MHz e a PLL de 200 MHz
+`Ifx_Cfg.h` seleciona o cristal de 20 MHz e a PLL de 200 MHz
 e deixa os símbolos do linker a cargo do ulmk. Mantenha os valores
-coerentes com [board_config.h](../board_config.h).
+coerentes com `board_config.h`.
 
-- Antes da relocação de `.data`, [board_init.c](../board_init.c) usa
+- Antes da relocação de `.data`, `board_init.c` usa
   `IfxScuWdt_*Inline` para senha e EndInit e as constantes de PLL e
   temporização da flash de `IfxScu_cfg.h`. Habilita os clocks dos módulos
   sob EndInit sem executar a inicialização completa de `IfxScuCcu.c`.
@@ -51,8 +51,15 @@ coerentes com [board_config.h](../board_config.h).
   usar tipos SFR e funções `IFX_INLINE`. Rotinas completas de `IfxPort.c`,
   `IfxAsclin.c` e `IfxI2c.c` podem executar `mfcr` via funções do watchdog
   e provocar trap em `ULMK_PRIV_DRIVER`.
-- [illd.cmake](illd.cmake) exige `IfxScuEru.c` para rotear a ERU. O BSP
+- `illd.cmake` exige `IfxScuEru.c` para rotear a ERU. O BSP
   fornece os pinos; instalar tabelas extras da iLLD não altera os fontes
   compilados. Ao atualizar a iLLD, confira os privilégios de cada nova dependência. Repita
   as [verificações da placa](../scripts/README.pt-BR.md), inclusive nos
   demais periféricos que compartilham a configuração dos clocks.
+
+## Referência
+
+- [`Ifx_Cfg.h`](Ifx_Cfg.h)
+- [`board_config.h`](../board_config.h)
+- [`board_init.c`](../board_init.c)
+- [`illd.cmake`](illd.cmake)

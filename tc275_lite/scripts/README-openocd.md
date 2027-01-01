@@ -15,7 +15,7 @@ OpenOCD client. The distribution's OpenOCD does not provide this setup.
    `DAS_*` is a Linux package name here, not the Windows GUI. The installer
    tries `DAS_*` and `TAS_*` automatically if no archive is given; the API
    may require sign-in.
-2. Review [install-host-tools.sh](install-host-tools.sh). On Debian/Ubuntu
+2. Review `install-host-tools.sh`. On Debian/Ubuntu
    it uses `sudo` for apt and USB rules, adds `plugdev` membership and
    grants mode `0666` to USB devices with vendor IDs `058b` and `0403`.
    On shared hosts, use `--skip-udev` and arrange narrower access.
@@ -37,7 +37,7 @@ Check the final summary under `~/.local/aurix`: `lib/libftd2xx.so`,
 `bin/tricore-elf-gdb` (13.4.1 toolchain bundle), and `env.sh`. Use
 `--prefix /opt/aurix` for a different writable destination. Source its
 `env.sh` in each terminal to set `ULMK_AURIX_PREFIX`, `PATH`,
-`LD_LIBRARY_PATH` and `ULMK_TAS_SERVER`. [aurix-env.sh](aurix-env.sh)
+`LD_LIBRARY_PATH` and `ULMK_TAS_SERVER`. `aurix-env.sh`
 also checks the original user's home via `SUDO_USER`.
 
 ## Start a dedicated session
@@ -50,7 +50,7 @@ source ~/.local/aurix/env.sh
 ./start-tas.sh
 ```
 
-Leave this terminal open. [start-tas.sh](start-tas.sh) waits up to 15 s for
+Leave this terminal open. `start-tas.sh` waits up to 15 s for
 TCP 24817 and stops only its own child. An existing listener prevents a
 second launch; confirm it serves this kit. Flash, debug and HIL share a
 nonblocking `flock` on this checkout's board directory. They reject a
@@ -94,8 +94,8 @@ ELF="$(realpath ../../../build/ulipe-tricore-tc275_lite/ulmk)"
 ./flash.sh "$ELF"
 ```
 
-This overwrites application PFlash. [flash.sh](flash.sh) uses
-[elf-flash-hex.py](elf-flash-hex.py) to pack only flash `PT_LOAD`
+This overwrites application PFlash. `flash.sh` uses
+`elf-flash-hex.py` to pack only flash `PT_LOAD`
 segments into linear Intel HEX at `0x80000000`. A raw ELF can misdirect
 erase via RAM addresses. Erase and program require **separate OpenOCD
 sessions**; a third session issues `reset run` to restore standalone boot.
@@ -108,7 +108,7 @@ Expect `flash + start — done` before opening the VCOM (115200 8N1).
 
 ## Debug the matching image
 
-After flashing, start [debug.sh](debug.sh) in terminal two. In a third
+After flashing, start `debug.sh` in terminal two. In a third
 terminal, also in `tc275_lite/scripts`, run:
 
 ```bash
@@ -144,7 +144,17 @@ For a TAS-only retry, supply `--tas-archive` with `--skip-openocd`,
 | `Failed to start session` | Close stale OpenOCD or `tas_basic_client_rw` clients before retrying. |
 | `Failed to execute flash erase sequence` or `run after write 0xaf005554 failed` | Check patch `0001` and the separate erase/write sessions. |
 | `Failed to enque read` during verify | Known TAS readback issue. Distinguish this from a failed write. |
-| `reg_num=36`, `Cannot insert breakpoint`, or stalled `s` / `stepi` | Check patch `0002`, hardware breakpoints and [hil-step-test.sh](hil-step-test.sh). |
+| `reg_num=36`, `Cannot insert breakpoint`, or stalled `s` / `stepi` | Check patch `0002`, hardware breakpoints and `hil-step-test.sh`. |
 | Host GDB needs `GLIBC_2.38` | Use the container GDB with host networking or a compatible host. |
 | USB denied or TAS exits | Check cable, FTDI library, udev rules and active groups. UART access is separate. |
 | Configure fails | Check `autoconf automake libtool texinfo libusb-1.0-0-dev libhidapi-dev` and the installer apt stage. |
+
+## Reference
+
+- [`install-host-tools.sh`](install-host-tools.sh)
+- [`aurix-env.sh`](aurix-env.sh)
+- [`start-tas.sh`](start-tas.sh)
+- [`flash.sh`](flash.sh)
+- [`elf-flash-hex.py`](elf-flash-hex.py)
+- [`debug.sh`](debug.sh)
+- [`hil-step-test.sh`](hil-step-test.sh)

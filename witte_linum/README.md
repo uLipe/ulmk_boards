@@ -46,9 +46,9 @@ Confirm the probe and save anything you need before proceeding.
 
 Expect `status LED = green LD1 (GPIOG2), 100 ms` and a light changing
 state every 100 ms. The final argument is a **settling time**: the
-[capture script](scripts/hil-rtt-capture.sh) resets the CPU, runs it for
+capture script resets the CPU, runs it for
 three seconds, then reads the RTT buffer. It does not wait for a match
-on a live stream. For standalone programming use [flash.sh](scripts/flash.sh)
+on a live stream. For standalone programming use `flash.sh`
 instead of capture; J-Link is the default, `ULMK_PROBE=stlink` selects OpenOCD.
 
 ## Prove the memory path before drawing
@@ -57,16 +57,16 @@ instead of capture; J-Link is the default, `ULMK_PROBE=stlink` selects OpenOCD.
 build_linum board_sdram_smoke && "$CAP" "$ELF" 'SDRAM: PASS' 3
 ```
 
-[Startup](board_init.c) initializes the external memory controller and
+Startup initializes the external memory controller and
 checks two words at `0xC0000000`. Only a successful probe publishes the
-8 MiB bank. The [smoke component](components/board_sdram_smoke/src/root_thread.c)
+8 MiB bank. The smoke component
 distinguishes three failures:
 
 | RTT suffix after `SDRAM: FAIL` | Check first |
 |---|---|
 | `(early probe)` | Probe marker and descriptor kind, base and size |
 | `(mmap)` | Shared mapping capability, size and returned address |
-| `(probe)` | [Readiness check](board_sdram.c) after mapping |
+| `(probe)` | Readiness check after mapping |
 
 `SDRAM: PASS` is a startup check, not a full memory test. With the panel
 attached, try the graphics examples from `ulmk_apps` separately:
@@ -95,7 +95,7 @@ Rebuild for every row: `build_linum NAME` replaces the same ELF. Check
 the physical effect as well as the log; a PWM banner alone is not proof
 of a waveform.
 
-| [Component](components/) | Evidence |
+| Component | Evidence |
 |---|---|
 | `board_adc_scan` | `ch0=` through `ch9=` every 500 ms |
 | `board_pwm_backlight` | `PWM backlight` and a brightness ramp at 1 kHz carrier |
@@ -111,7 +111,7 @@ build_linum board_touch_xy && "$CAP" "$ELF" 'touch x=' 10
 
 ## Run a silicon case or recover the console
 
-The [silicon wrappers](scripts/) use RTT and the matching `ulmk_apps`
+The silicon wrappers use RTT and the matching `ulmk_apps`
 component. This is a single-core target; do not pass `--enable-smp`.
 
 ```bash
@@ -129,3 +129,13 @@ If LD1 blinks but RTT is empty, stop other probe clients, check the
 [debug and recovery guide](jlink/README.md).
 
 Next: [Drivers, wiring and memory](drivers/README.md) · [All boards](../README.md).
+
+## Reference
+
+- [`scripts/hil-rtt-capture.sh`](scripts/hil-rtt-capture.sh) — capture script
+- [`scripts/flash.sh`](scripts/flash.sh) — flash.sh
+- [`board_init.c`](board_init.c) — Startup
+- [`components/board_sdram_smoke/src/root_thread.c`](components/board_sdram_smoke/src/root_thread.c) — smoke component
+- [`board_sdram.c`](board_sdram.c) — Readiness check
+- [`components`](components/) — Component
+- [`scripts`](scripts/) — silicon wrappers

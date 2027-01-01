@@ -12,10 +12,10 @@ não exige consultar todos os núcleos de uma imagem SMP.
 
 | Configuração | Quando usar |
 |---|---|
-| [tc275_lite_hil.cfg](tc275_lite_hil.cfg) | Somente CPU0. Usada por `flash.sh`, pelo `debug.sh` padrão e pelo HIL com log em RAM, inclusive o [smoke SMP](../scripts/hil-silicon-smp-smoke.sh). |
-| [tc275_lite_hil_smp.cfg](tc275_lite_hil_smp.cfg) | CPU0 mais CPU1 e CPU2 com `-defer-examine`. Use quando precisar de um núcleo secundário. O script de smoke aceita a opção explícita `ULMK_HIL_OCD_CFG_SMP`. |
-| [tc275_lite.cfg](tc275_lite.cfg) | Os três alvos via [tc27x.cfg](target/infineon/tc27x.cfg), sem adiar o exame. |
-| [tc275_lite_hotattach.cfg](tc275_lite_hotattach.cfg) | Leitura após uma falha sem acionar `/PORST`. Nunca use para gravar. |
+| `tc275_lite_hil.cfg` | Somente CPU0. Usada por `flash.sh`, pelo `debug.sh` padrão e pelo HIL com log em RAM, inclusive o smoke SMP. |
+| `tc275_lite_hil_smp.cfg` | CPU0 mais CPU1 e CPU2 com `-defer-examine`. Use quando precisar de um núcleo secundário. O script de smoke aceita a opção explícita `ULMK_HIL_OCD_CFG_SMP`. |
+| `tc275_lite.cfg` | Os três alvos via `tc27x.cfg`, sem adiar o exame. |
+| `tc275_lite_hotattach.cfg` | Leitura após uma falha sem acionar `/PORST`. Nunca use para gravar. |
 
 A interface TAS com patches usa uma conexão com IDs distintos por núcleo.
 O banco `pflash0` pertence à CPU0: 4 MiB em `0x80000000`. Os breakpoints
@@ -53,8 +53,18 @@ saída `ulmk_release_run` só existe na configuração HIL da CPU0.
 
 Se ESR0 ficar vermelho após reset pelo botão ou pela alimentação,
 **não reinicie de novo nem conecte com a configuração padrão**. No
-mesmo diretório da placa, execute [scripts/hil-reset-cause.sh](../scripts/hil-reset-cause.sh)
+mesmo diretório da placa, execute scripts/hil-reset-cause.sh
 com o TAS disponível. O script conecta sem reset, lê o PC da CPU0 pelo
 espelho em `0xF881FE08` e coleta o estado do reset e da SMU. Uma conexão
 normal com `connect_assert_srst` pode apagar as evidências. Guarde a
 captura com o ELF antes de voltar às [verificações de boot](../scripts/README.pt-BR.md).
+
+## Referência
+
+- [`tc275_lite_hil.cfg`](tc275_lite_hil.cfg)
+- [`scripts/hil-silicon-smp-smoke.sh`](../scripts/hil-silicon-smp-smoke.sh) — smoke SMP
+- [`tc275_lite_hil_smp.cfg`](tc275_lite_hil_smp.cfg)
+- [`tc275_lite.cfg`](tc275_lite.cfg)
+- [`target/infineon/tc27x.cfg`](target/infineon/tc27x.cfg) — tc27x.cfg
+- [`tc275_lite_hotattach.cfg`](tc275_lite_hotattach.cfg)
+- [`scripts/hil-reset-cause.sh`](../scripts/hil-reset-cause.sh)

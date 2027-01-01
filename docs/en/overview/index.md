@@ -2,8 +2,7 @@
 
 [![Leia esta documentação em Português (Brasil)](../../assets/icons/pt-BR.svg)](../../pt-BR/overview/index.md)
 
-Compare `board_blinky` on [Linum](../../../witte_linum/components/board_blinky/src/root_thread.c)
-and [TC275](../../../tc275_lite/components/board_blinky/src/root_thread.c).
+Compare `board_blinky` on Linum and TC275.
 One toggles a green LED; the other alternates two LEDs while accepting
 console commands. The name selects an experiment, not an implementation.
 
@@ -23,14 +22,15 @@ clients, and `ulmk_apps` for shared applications, FreeRTOS examples or
 silicon tests. Each build selects one root.
 
 At reset the privileged code has to make memory and clocks usable before
-normal C state exists. Compare [early setup](../../../witte_linum/board_init.c)
-with [board services](../../../witte_linum/board_services.c): the latter run
-from `ulmk_root_thread(info)`, the first userspace thread. The selected
+normal C state exists. Board services start later, from
+`ulmk_root_thread(info)`, the first userspace thread. The selected
 component supplies that entry point, not a `main()` and not a second kernel.
 
 ## System map
 
-An example layout. The services and memory regions depend on the configuration.
+Follow a PURE request from the application through the class client to the
+server. The class implements the message loop. Only the BSP backend in that
+server thread accesses the controller. The profile selects the instances.
 
 ![Which parts of a board service run in userspace](../../diagrams/bsp_architecture.png)
 

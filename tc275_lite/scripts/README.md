@@ -37,7 +37,7 @@ export ULMK_HIL_SERIAL=/dev/ttyUSB1
 ```
 
 This checks the `ulmk_apps/silicon` inventory without building or touching
-hardware. The [runner](hil-silicon-regression.sh) defines the order and
+hardware. The runner defines the order and
 includes new cases automatically. The reference set has 15 UP and 17 SMP
 cases. `silicon_smp_ipc` and `silicon_smp_smoke` run only in SMP.
 
@@ -75,17 +75,17 @@ build_one silicon_smp_smoke --enable-smp &&
 ```
 
 The individual scripts use `g_ulmk_console_log` over JTAG. For example,
-`silicon_unit` expects `SILICON_UNIT: PASS`. [hil-config.sh](hil-config.sh)
+`silicon_unit` expects `SILICON_UNIT: PASS`. `hil-config.sh`
 locates the kernel helpers (`ULMK_ROOT` can override the location) and
 sets the default GDB port to 3333. Use an absolute ELF path for Docker mounts.
 
 | Focus | Individual scripts |
 |---|---|
-| Root breakpoint and console | [baseline](hil-baseline-check.sh), [e2e](hil-silicon-e2e.sh), [unit](hil-silicon-unit.sh) |
-| Permissions and faults | [cap_neg](hil-silicon-cap-neg.sh), [mem_grant](hil-silicon-mem-grant.sh), [fault_policy](hil-silicon-fault-policy.sh) |
-| Object lifetime | [pool_exhaust](hil-silicon-pool-exhaust.sh), [destroy_waiters](hil-silicon-destroy-waiters.sh), [kill_rendezvous](hil-silicon-kill-rendezvous.sh) |
-| IPC and interrupts | [ipc_pi](hil-silicon-ipc-pi.sh), [recv_or_notif_race](hil-silicon-recv-or-notif-race.sh), [irq_stress](hil-silicon-irq-stress.sh) |
-| Load and services | [stress](hil-silicon-stress.sh), [wcet](hil-silicon-wcet.sh), [device_manager](hil-silicon-device-manager.sh), [smp_smoke](hil-silicon-smp-smoke.sh) |
+| Root breakpoint and console | `baseline`, `e2e`, `unit` |
+| Permissions and faults | `cap_neg`, `mem_grant`, `fault_policy` |
+| Object lifetime | `pool_exhaust`, `destroy_waiters`, `kill_rendezvous` |
+| IPC and interrupts | `ipc_pi`, `recv_or_notif_race`, `irq_stress` |
+| Load and services | `stress`, `wcet`, `device_manager`, `smp_smoke` |
 
 `silicon_device_manager` uses the optional generic protocol and its own simulated
 servers in a separate image. A pass is not a peripheral or BSP integration test.
@@ -98,8 +98,8 @@ P00 and faults reading P00.OUT after a context switch. A reader with the
 P00 ID can read a granted mapping, then faults after revocation; it runs on
 CPU1 in SMP. See the [resource map](../drivers/README.md#hardware-reference).
 
-For debugger maintenance, [boot-check](hil-boot-check.sh) flashes and
-breaks at `ulmk_root_thread`; [step-test](hil-step-test.sh) uses the same
+For debugger maintenance, `boot-check` flashes and
+breaks at `ulmk_root_thread`; `step-test` uses the same
 programmed image to step from `ulmk_kern_main`:
 
 ```bash
@@ -109,7 +109,7 @@ build_one silicon_baseline && "$BOARD/scripts/hil-boot-check.sh" "$ELF" &&
 
 ## Capture board components
 
-[hil-serial-capture.sh](hil-serial-capture.sh) flashes the ELF itself.
+`hil-serial-capture.sh` flashes the ELF itself.
 The UART window starts **after** `flash + start — done`. Zero bytes
 after release is a failure; check the port, baud and boot. A pattern with
 `|` matches any alternative, so inspect the rest of the output too.
@@ -125,9 +125,9 @@ build_one board_irq_attach_blinky && "$BOARD/scripts/hil-board-irq-attach-blinky
 build_one gpio_led_notify && "$BOARD/scripts/flash.sh" "$ELF"
 ```
 
-The [blinky script](hil-board-blinky.sh) checks its RAM welcome message,
-not the interactive `status` reply. The [scanner](hil-board-i2c-scanner.sh)
-accepts `found 0 device(s)` and allows 60 s. The [attach check](hil-board-irq-attach-blinky.sh)
+The blinky script checks its RAM welcome message,
+not the interactive `status` reply. The `scanner`
+accepts `found 0 device(s)` and allows 60 s. The attach check
 is UP only. Press Button1 manually for GPIO. Repeat the compatible
 components with `--enable-smp` after driver or clock changes. For the
 [three SMP demos](../components/README.md#one-kernel-on-three-cores):
@@ -141,7 +141,7 @@ build_one smp_tps_pwm --enable-smp && "$CAP" "$ELF" 'CPU2 servo|CPU0 req|CPU1 re
 ## Compare release syscall latency
 
 With GNU `size` installed, use a fresh directory per capture. Each
-`--capture` run flashes **four** [benchmark](../components/syscall_bench/src/root_thread.c)
+`--capture` run flashes **four** benchmark
 images: UP and SMP, each with router instrumentation on and off.
 
 ```bash
@@ -162,3 +162,31 @@ blocking in a separate build. The counter pair is a reference, not a
 deduction. Repeated cases discard one warmup and retain 128 samples.
 Three resource-consuming IRQ setup calls run once per boot: they have no
 tail distribution. Observed maxima are not WCET bounds.
+
+## Reference
+
+- [`hil-silicon-regression.sh`](hil-silicon-regression.sh) — runner
+- [`hil-config.sh`](hil-config.sh)
+- [`hil-baseline-check.sh`](hil-baseline-check.sh) — baseline
+- [`hil-silicon-e2e.sh`](hil-silicon-e2e.sh) — e2e
+- [`hil-silicon-unit.sh`](hil-silicon-unit.sh) — unit
+- [`hil-silicon-cap-neg.sh`](hil-silicon-cap-neg.sh) — cap_neg
+- [`hil-silicon-mem-grant.sh`](hil-silicon-mem-grant.sh) — mem_grant
+- [`hil-silicon-fault-policy.sh`](hil-silicon-fault-policy.sh) — fault_policy
+- [`hil-silicon-pool-exhaust.sh`](hil-silicon-pool-exhaust.sh) — pool_exhaust
+- [`hil-silicon-destroy-waiters.sh`](hil-silicon-destroy-waiters.sh) — destroy_waiters
+- [`hil-silicon-kill-rendezvous.sh`](hil-silicon-kill-rendezvous.sh) — kill_rendezvous
+- [`hil-silicon-ipc-pi.sh`](hil-silicon-ipc-pi.sh) — ipc_pi
+- [`hil-silicon-recv-or-notif-race.sh`](hil-silicon-recv-or-notif-race.sh) — recv_or_notif_race
+- [`hil-silicon-irq-stress.sh`](hil-silicon-irq-stress.sh) — irq_stress
+- [`hil-silicon-stress.sh`](hil-silicon-stress.sh) — stress
+- [`hil-silicon-wcet.sh`](hil-silicon-wcet.sh) — wcet
+- [`hil-silicon-device-manager.sh`](hil-silicon-device-manager.sh) — device_manager
+- [`hil-silicon-smp-smoke.sh`](hil-silicon-smp-smoke.sh) — smp_smoke
+- [`hil-boot-check.sh`](hil-boot-check.sh) — boot-check
+- [`hil-step-test.sh`](hil-step-test.sh) — step-test
+- [`hil-serial-capture.sh`](hil-serial-capture.sh)
+- [`hil-board-blinky.sh`](hil-board-blinky.sh) — blinky script
+- [`hil-board-i2c-scanner.sh`](hil-board-i2c-scanner.sh) — scanner
+- [`hil-board-irq-attach-blinky.sh`](hil-board-irq-attach-blinky.sh) — attach check
+- [`components/syscall_bench/src/root_thread.c`](../components/syscall_bench/src/root_thread.c) — benchmark

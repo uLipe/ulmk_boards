@@ -32,8 +32,8 @@ python3 tools/dev.py build --board "$BOARD" --clean \
 ```
 
 A saída é `$ELF`, sem a extensão `.elf`. Se só quiser compilar, pare
-aqui. [board.cmake](board.cmake) fornece o BSP, sem definir a entrada da
-aplicação. O [componente selecionado](components/board_can_loopback/CMakeLists.txt)
+aqui. `board.cmake` fornece o BSP, sem definir a entrada da
+aplicação. O componente selecionado
 fornece a única `ROOT_THREAD`. Por padrão a imagem roda na CPU0 (UP).
 
 ## Gravar e conferir o eco
@@ -69,9 +69,9 @@ loopback interno e a recepção, sem validar a fiação ou a terminação extern
 
 Se não aparecer nada, confira a VCOM e a taxa serial antes de investigar
 o CAN. Uma linha de transmissão sozinha não confirma a recepção. Para
-erros como `can_send failed`, siga a chamada da [thread raiz](components/board_can_loopback/src/root_thread.c)
-até o [backend MultiCAN](drivers/can/src/hardware.c). O kit usa um [console](board_console.c)
-em espaço de usuário; o [printk do kernel](board_printk_stub.c) não produz saída.
+erros como `can_send failed`, siga a chamada da thread raiz
+até o backend MultiCAN. O kit usa um `console`
+em espaço de usuário; o printk do kernel não produz saída.
 
 ## Escolher o próximo passo
 
@@ -86,3 +86,12 @@ Está seguindo os tutoriais comuns às placas? Continue com [primeiro boot e tem
 | Investigar o boot ou a depuração | [Diagnóstico no host](scripts/README-openocd.pt-BR.md) · [Alvos OpenOCD](openocd/README.pt-BR.md) · [Manutenção dos patches](openocd/patches/README.pt-BR.md) |
 | Validar uma imagem ou comparar latências | [Suíte UP/SMP em silício, placa e benchmarks](scripts/README.pt-BR.md) |
 | Usar vários núcleos | [Um kernel nas CPUs 0/1/2 (SMP)](components/README.pt-BR.md#um-kernel-em-três-núcleos) · [Kernels independentes na CPU0 e na CPU2 (AMP)](amp/README.pt-BR.md) |
+
+## Referência
+
+- [`board.cmake`](board.cmake)
+- [`components/board_can_loopback/CMakeLists.txt`](components/board_can_loopback/CMakeLists.txt) — componente selecionado
+- [`components/board_can_loopback/src/root_thread.c`](components/board_can_loopback/src/root_thread.c) — thread raiz
+- [`drivers/can/src/hardware.c`](drivers/can/src/hardware.c) — backend MultiCAN
+- [`board_console.c`](board_console.c) — console
+- [`board_printk_stub.c`](board_printk_stub.c) — printk do kernel

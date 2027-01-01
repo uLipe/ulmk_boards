@@ -12,10 +12,10 @@ does not require polling every core of an SMP image.
 
 | Configuration | When to use it |
 |---|---|
-| [tc275_lite_hil.cfg](tc275_lite_hil.cfg) | CPU0 only. Used by `flash.sh`, default `debug.sh` and RAM-log HIL, including [SMP smoke](../scripts/hil-silicon-smp-smoke.sh). |
-| [tc275_lite_hil_smp.cfg](tc275_lite_hil_smp.cfg) | CPU0 plus CPU1 and CPU2 with `-defer-examine`. Use when you need a secondary. The smoke script accepts `ULMK_HIL_OCD_CFG_SMP` for an explicit override. |
-| [tc275_lite.cfg](tc275_lite.cfg) | All three targets via [tc27x.cfg](target/infineon/tc27x.cfg), without deferred examination. |
-| [tc275_lite_hotattach.cfg](tc275_lite_hotattach.cfg) | Post-mortem reads without asserting `/PORST`. Never for flashing. |
+| `tc275_lite_hil.cfg` | CPU0 only. Used by `flash.sh`, default `debug.sh` and RAM-log HIL, including SMP smoke. |
+| `tc275_lite_hil_smp.cfg` | CPU0 plus CPU1 and CPU2 with `-defer-examine`. Use when you need a secondary. The smoke script accepts `ULMK_HIL_OCD_CFG_SMP` for an explicit override. |
+| `tc275_lite.cfg` | All three targets via `tc27x.cfg`, without deferred examination. |
+| `tc275_lite_hotattach.cfg` | Post-mortem reads without asserting `/PORST`. Never for flashing. |
 
 The patched TAS interface uses one connection with separate core IDs.
 Bank `pflash0` belongs to CPU0: 4 MiB at `0x80000000`. Hardware
@@ -53,8 +53,18 @@ only in the CPU0 HIL configuration.
 
 If ESR0 turns red after a button or power reset, **do not reset again
 or reconnect with the default configuration**. From the same board
-directory run [scripts/hil-reset-cause.sh](../scripts/hil-reset-cause.sh)
+directory run scripts/hil-reset-cause.sh
 with TAS available. It hot-attaches, reads CPU0 PC through the mirror at
 `0xF881FE08` and collects reset and SMU status. A normal
 `connect_assert_srst` can erase the evidence. Keep the dump with the ELF
 before returning to the [boot checks](../scripts/README.md).
+
+## Reference
+
+- [`tc275_lite_hil.cfg`](tc275_lite_hil.cfg)
+- [`scripts/hil-silicon-smp-smoke.sh`](../scripts/hil-silicon-smp-smoke.sh) — SMP smoke
+- [`tc275_lite_hil_smp.cfg`](tc275_lite_hil_smp.cfg)
+- [`tc275_lite.cfg`](tc275_lite.cfg)
+- [`target/infineon/tc27x.cfg`](target/infineon/tc27x.cfg) — tc27x.cfg
+- [`tc275_lite_hotattach.cfg`](tc275_lite_hotattach.cfg)
+- [`scripts/hil-reset-cause.sh`](../scripts/hil-reset-cause.sh)

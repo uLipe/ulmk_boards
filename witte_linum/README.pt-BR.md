@@ -47,9 +47,9 @@ Confira o depurador e guarde o que precisar antes de prosseguir.
 
 Espere `status LED = green LD1 (GPIOG2), 100 ms` e uma luz alternando
 de estado a cada 100 ms. O último argumento é o **tempo de espera**:
-o [script de captura](scripts/hil-rtt-capture.sh) reinicia a CPU, deixa
+o script de captura reinicia a CPU, deixa
 o programa rodar por três segundos e então lê o buffer RTT. Ele não procura
-o padrão em tempo real. Para só gravar, use [flash.sh](scripts/flash.sh)
+o padrão em tempo real. Para só gravar, use `flash.sh`
 no lugar da captura; o padrão é J-Link e `ULMK_PROBE=stlink` seleciona OpenOCD.
 
 ## Verifique a memória antes de desenhar
@@ -58,16 +58,16 @@ no lugar da captura; o padrão é J-Link e `ULMK_PROBE=stlink` seleciona OpenOCD
 build_linum board_sdram_smoke && "$CAP" "$ELF" 'SDRAM: PASS' 3
 ```
 
-A [partida](board_init.c) inicializa o controlador de memória externa e
+A partida inicializa o controlador de memória externa e
 confere duas palavras em `0xC0000000`. Só publica o banco de 8 MiB se a
-verificação passar. O [componente de diagnóstico](components/board_sdram_smoke/src/root_thread.c)
+verificação passar. O componente de diagnóstico
 distingue três falhas:
 
 | Sufixo após `SDRAM: FAIL` no RTT | O que conferir primeiro |
 |---|---|
 | `(early probe)` | Marcador da partida, tipo, base e tamanho do descritor |
 | `(mmap)` | Permissão para mapear memória compartilhada, tamanho e endereço devolvido |
-| `(probe)` | [Verificação de disponibilidade](board_sdram.c) após o mapeamento |
+| `(probe)` | Verificação de disponibilidade após o mapeamento |
 
 `SDRAM: PASS` confirma a partida, não testa toda a memória. Com o painel
 conectado, experimente as aplicações gráficas de `ulmk_apps` separadamente:
@@ -97,7 +97,7 @@ Recompile para cada linha: `build_linum NOME` substitui o mesmo ELF.
 Confira o efeito físico além do log; a mensagem de abertura do PWM não
 comprova a forma de onda.
 
-| [Componente](components/) | Evidência |
+| Componente | Evidência |
 |---|---|
 | `board_adc_scan` | De `ch0=` a `ch9=` a cada 500 ms |
 | `board_pwm_backlight` | `PWM backlight` e variação gradual de brilho com portadora de 1 kHz |
@@ -113,7 +113,7 @@ build_linum board_touch_xy && "$CAP" "$ELF" 'touch x=' 10
 
 ## Rode um caso em silício ou recupere o console
 
-Os [scripts de silício](scripts/) usam RTT e o componente correspondente
+Os scripts de silício usam RTT e o componente correspondente
 de `ulmk_apps`. A placa tem um único núcleo; não passe `--enable-smp`.
 
 ```bash
@@ -131,3 +131,13 @@ captura curta de `board_blinky`. Se a placa não iniciar mais, consulte o
 [guia de depuração e recuperação](jlink/README.pt-BR.md).
 
 A seguir: [Drivers, ligações e memória](drivers/README.pt-BR.md) · [Todas as placas](../README.pt-BR.md).
+
+## Referência
+
+- [`scripts/hil-rtt-capture.sh`](scripts/hil-rtt-capture.sh) — script de captura
+- [`scripts/flash.sh`](scripts/flash.sh) — flash.sh
+- [`board_init.c`](board_init.c) — partida
+- [`components/board_sdram_smoke/src/root_thread.c`](components/board_sdram_smoke/src/root_thread.c) — componente de diagnóstico
+- [`board_sdram.c`](board_sdram.c) — Verificação de disponibilidade
+- [`components`](components/) — Componente
+- [`scripts`](scripts/) — scripts de silício

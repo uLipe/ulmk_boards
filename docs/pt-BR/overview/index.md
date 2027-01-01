@@ -2,8 +2,7 @@
 
 [![Read this documentation in English](../../assets/icons/en.svg)](../../en/overview/index.md)
 
-Compare `board_blinky` na [Linum](../../../witte_linum/components/board_blinky/src/root_thread.c)
-e no [TC275](../../../tc275_lite/components/board_blinky/src/root_thread.c).
+Compare `board_blinky` na Linum e no TC275.
 Na primeira, pisca um LED verde. No segundo, dois LEDs se revezam enquanto
 o console aceita comandos. O nome escolhe o experimento, não a implementação.
 
@@ -23,15 +22,16 @@ clientes tipados, e `ulmk_apps` para aplicações compartilhadas, exemplos de
 FreeRTOS ou testes em silício. Cada imagem tem uma única raiz.
 
 Após o reset, o código privilegiado prepara a memória e os clocks antes que
-o ambiente C esteja pronto. Compare a [partida do hardware](../../../witte_linum/board_init.c)
-com os [serviços da placa](../../../witte_linum/board_services.c): estes
-partem de `ulmk_root_thread(info)`, a primeira thread em espaço de usuário.
+o ambiente C esteja pronto. Os serviços da placa partem mais tarde, em
+`ulmk_root_thread(info)`, a primeira thread em espaço de usuário.
 O componente escolhido fornece esse ponto de entrada, sem `main()` nem um
 segundo kernel.
 
 ## Mapa do sistema
 
-Exemplo de organização. A lista de serviços e as regiões de memória dependem da configuração.
+Acompanhe um pedido PURE da aplicação até o servidor, passando pelo cliente
+da classe. A classe implementa o laço de mensagens. Só o backend do BSP, na
+thread servidora, acessa o controlador. O perfil seleciona as instâncias.
 
 ![Que partes do serviço da placa executam em espaço de usuário](../../assets/diagrams/bsp_architecture.pt-BR.png)
 

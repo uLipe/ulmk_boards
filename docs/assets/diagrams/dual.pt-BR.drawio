@@ -58,7 +58,7 @@
         <mxCell id="14" value="02" parent="1" vertex="1" style="fontFamily=Helvetica;fontSize=14;fontStyle=1;whiteSpace=wrap;html=0;rounded=1;fillColor=#E9E9E9;strokeColor=none;fontColor=#262626;">
           <mxGeometry x="15" y="185" width="34" height="28" as="geometry" />
         </mxCell>
-        <mxCell id="15" parent="1" edge="1" value="  STM2 SR0  " style="edgeStyle=none;html=0;strokeWidth=1.8;fontFamily=Helvetica;fontSize=16;labelBackgroundColor=#FFFFFF;fontColor=#222222;endArrow=block;endFill=1;strokeColor=#333333;">
+        <mxCell id="15" parent="1" edge="1" value="  GPSR21  " style="edgeStyle=none;html=0;strokeWidth=1.8;fontFamily=Helvetica;fontSize=16;labelBackgroundColor=#FFFFFF;fontColor=#222222;endArrow=block;endFill=1;strokeColor=#333333;">
           <mxGeometry relative="1" as="geometry">
             <mxPoint x="150.0" y="199" as="sourcePoint" />
             <mxPoint x="643.3333333333333" y="199" as="targetPoint" />
@@ -103,7 +103,7 @@
         <mxCell id="24" value="07" parent="1" vertex="1" style="fontFamily=Helvetica;fontSize=14;fontStyle=1;whiteSpace=wrap;html=0;rounded=1;fillColor=#E9E9E9;strokeColor=none;fontColor=#262626;">
           <mxGeometry x="15" y="465" width="34" height="28" as="geometry" />
         </mxCell>
-        <mxCell id="25" parent="1" edge="1" value="  STM2 SR1  " style="edgeStyle=none;html=0;strokeWidth=1.8;fontFamily=Helvetica;fontSize=16;labelBackgroundColor=#FFFFFF;fontColor=#222222;endArrow=block;endFill=1;strokeColor=#333333;dashed=1;dashPattern=6 4;">
+        <mxCell id="25" parent="1" edge="1" value="  GPSR01  " style="edgeStyle=none;html=0;strokeWidth=1.8;fontFamily=Helvetica;fontSize=16;labelBackgroundColor=#FFFFFF;fontColor=#222222;endArrow=block;endFill=1;strokeColor=#333333;dashed=1;dashPattern=6 4;">
           <mxGeometry relative="1" as="geometry">
             <mxPoint x="643.3333333333333" y="479" as="sourcePoint" />
             <mxPoint x="150.0" y="479" as="targetPoint" />

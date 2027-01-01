@@ -2,25 +2,29 @@
 
 [![Read this documentation in English](../../assets/icons/en.svg)](../../en/getting-started/index.md)
 
-Use `board_blinky` para responder a três perguntas: a compilação gerou a
-imagem? O processador iniciou? Uma ação temporizada se repete? O sucesso
-da gravação só confirma que o gravador conseguiu escrever a imagem.
+Use `board_blinky` para distinguir a geração do ELF, o boot e a execução
+periódica. Dá para compilar sem o kit. Só o comando de captura grava o firmware.
 
-## Prepare uma bancada
+## Prepare a compilação sem placa
 
-Coloque `ulmk`, `ulmk_boards` e `ulmk_userspace_drivers` lado a lado.
-Acrescente `ulmk_apps` para os
-exemplos gráficos e de silício dos próximos capítulos. Execute os exemplos
-em Bash a partir de **`ulmk/`**. Python 3 e Docker geram a imagem na pasta
-vizinha `build/`. A gravação e a captura rodam no host. Prepare **uma**
-das opções a seguir no mesmo terminal.
+Use Bash, Python 3, Git e Docker no host. Coloque `ulmk`, `ulmk_boards`
+e `ulmk_userspace_drivers` lado a lado. Acrescente `ulmk_apps` só para os
+exemplos gráficos e de silício dos próximos capítulos. Execute os comandos
+a partir de **`ulmk/`** no mesmo terminal. A primeira chamada a `tools/dev.py`
+cria a imagem `ulipe-microkernel:dev` se ela faltar. Reserve acesso à rede
+para essa etapa e para baixar as dependências dos fabricantes.
+
+Escolha **um** dos kits abaixo para o blinky. Se preferir
+[escrever uma aplicação para as duas placas](../user-guide/index.md),
+instale os dois conjuntos de dependências. Se necessário, execute
+`python3 tools/dev.py` e digite `exit` no contêiner para preparar a
+imagem antes de compilar sem rede. Ainda não precisa do depurador nem
+das ferramentas de gravação.
 
 ### TC275 Lite
 
-Siga o [guia do kit](../../../tc275_lite/README.pt-BR.md) para preparar a iLLD,
-o OpenOCD com os patches e o TAS. Identifique a serial USB do kit e troque
-a porta do exemplo. Reserve o kit e feche os outros clientes. O script de
-captura recusa OpenOCD ativo ou UART ocupada. Capturar zero bytes é falha.
+Instale a [iLLD para TC27D](../../../tc275_lite/deps/README.pt-BR.md) e
+volte a `ulmk/`. Troque a porta serial do exemplo antes da captura.
 
 ```bash
 BOARD=../ulmk_boards/tc275_lite
@@ -32,10 +36,8 @@ EXPECT='TC275 Lite blinky|Type help'
 
 ### Witte Linum
 
-Conecte um [J-Link via SWD](../../../witte_linum/jlink/README.pt-BR.md).
-Instale no host os utilitários binários Arm e as ferramentas do J-Link.
-Confira os [destinos das dependências](../../../witte_linum/deps/README.pt-BR.md)
-antes de baixá-las.
+Confira os [destinos de CMSIS, LL e RTT](../../../witte_linum/deps/README.pt-BR.md)
+antes de baixar os pacotes. O console usa o canal 0 do RTT, não a USART1.
 
 ```bash
 BOARD=../ulmk_boards/witte_linum
@@ -57,29 +59,52 @@ build_demo board_blinky
 
 `--no-components` ignora a seleção salva; `--component` escolhe uma thread
 raiz e inclui as dependências declaradas. `--clean` substitui o diretório
-de build da placa. Confira se a compilação terminou com sucesso e se o
-caminho gerado confere com `$ELF`. Mantenha o terminal para o próximo capítulo.
+da placa em `../build/`. Confira `ROOT_THREAD: board_blinky`, código de
+saída zero e o ELF em `$ELF`. Em caso de falha, pare e confira se o
+repositório de drivers é vizinho e se os headers do fabricante estão
+no lugar. Mantenha o terminal para o próximo capítulo.
 
 ## Grave e observe
 
 O comando abaixo **substitui o firmware** no alvo conectado. Confira o
 depurador, a placa e a porta, guarde o firmware que quiser preservar e feche
-os outros monitores. O próprio script de captura faz a gravação.
+os outros monitores. O próprio script de captura faz a gravação. Prepare
+apenas o kit escolhido:
+
+- **TC275:** siga o [guia do kit](../../../tc275_lite/README.pt-BR.md)
+  para preparar o OpenOCD com os patches e o TAS. Instale o pySerial,
+  identifique a UART USB (115200 8N1) e confira `ULMK_HIL_SERIAL`.
+  A captura recusa UART ocupada ou uma sessão ativa de OpenOCD.
+- **Linum:** conecte um [J-Link via SWD](../../../witte_linum/jlink/README.pt-BR.md).
+  Instale as ferramentas do J-Link, `arm-none-eabi-objcopy` e `arm-none-eabi-nm`.
 
 ```bash
 "$CAP" "$ELF" "$EXPECT" 5
 ```
 
-No TC275, a captura começa após a gravação e a partida. Confira a alternância
-dos LEDs. Na Linum, o script espera cinco segundos antes de ler a memória do
-console; observe o LD1 verde. Uma mensagem inicial não prova que a thread
-volta a acordar periodicamente.
+No TC275, a janela de cinco segundos da UART começa após a gravação e a
+partida. Procure `TC275 Lite blinky` e os dois LEDs alternando a cada
+100 ms. Na Linum, o script espera cinco segundos antes de ler a memória do
+console. Procure `Witte-Linum blinky` e o LD1 verde mudando de estado a cada
+100 ms. Uma mensagem inicial não prova que a thread volta a acordar periodicamente.
 
 ## Se nada acontecer
 
-Distinga falha de gravação de captura vazia. Confira primeiro a alimentação
+Zero bytes é falha. Distinga erro de gravação de captura vazia. Confira a alimentação
 e o depurador selecionado. Se a gravação deu certo, verifique o canal do
 console. Se perdeu uma mensagem única, reinicie a placa com o monitor já
 aberto. Na Linum, use o ELF correspondente com símbolos, sem terminal serial.
 
-A seguir: [Envie um quadro e confira a resposta](../user-guide/index.md).
+## Troque a aplicação
+
+Mantenha a placa e troque apenas o componente:
+
+```bash
+build_demo board_can_loopback
+```
+
+Confira `ROOT_THREAD: board_can_loopback`. Isso substitui `$ELF` no host,
+mas o blinky continua rodando na placa. Não reutilize o `$EXPECT` dele.
+O [guia de CAN](../user-guide/index.md) mostra como escrever seu cliente
+e como [capturar as demos fornecidas](../user-guide/index.md#confira-as-demos-fornecidas)
+com as conexões e expressões adequadas.

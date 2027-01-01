@@ -8,24 +8,144 @@ trap return sequence needs a kernel architecture port first.
 
 ## 1. Get a link map before touching the target
 
-Create a sibling of the existing board directories. Use the nearest
-architecture as a guide, not its addresses. Start with these inputs:
+For a repeatable first build, use the Linum as the starting point for a
+variant with the same STM32H753, memory and wiring. Prepare the [dependencies](../getting-started/index.md)
+first. From `ulmk/` on the host, create a **new** sibling directory once:
 
-| Input | Decisions to make |
-|---|---|
-| [board.cmake](../../../witte_linum/board.cmake) | Set `UL_BOARD_ARCH`, `ULMK_BOARD_CPU`, sources, include directories and compiler flags. Match the floating-point ABI. |
-| [board_config.h](../../../witte_linum/board_config.h) | Define core count, clocks, interrupt numbers, pin choices and mapping sizes. Begin with one active core. |
-| [memory.ld](../../../witte_linum/memory.ld) | Reserve stacks, alignment and architecture features. Count the memory actually available after boot reservations. |
-| [dts/board.dts](../../../witte_linum/dts/board.dts) | Name physical banks, give exported resources stable IDs and kinds, and mark resources that require probing. |
+```bash
+BOARD=../ulmk_boards/my_board
+test ! -e "$BOARD" && cp -a ../ulmk_boards/witte_linum "$BOARD"
+```
 
-With `dts/board.dts`, the kernel build generates `resources.ld`,
-`resources.c` and `ulmk/resources.h`. Do not duplicate a generated memory bank. Check the
-[TC275 boot header](../../../tc275_lite/bmhd.ld.in) for an example of a board-specific
-section. Keep physical addresses, clocks, pins and interrupts consistent with
-the chip manual. The DTS describes hardware, not source paths or application
-policy. Check generated IDs, base addresses and sizes against every requested
-window. On Linum, DMA1 and DMAMUX1 are distinct resources: never authorize a
-single window spanning both just because their registers are adjacent.
+Stop if the destination exists. Work in the copy; do not commit fetched
+dependencies or use the copied programmer on a different target. For another
+chip, start from its memory map and schematic. These are the inputs to adapt,
+not a mandatory directory layout for every peripheral:
+
+```text
+my_board/
+  board.cmake, board_config.h, memory.ld
+  dts/board.dts, dts/zephyr.dts
+  board_init.c, board_system.c, board_cache.c, board_printk.c
+  board_services.c, board_console.c, board_rtt.c, board_timer.c, board_leds.c
+  drivers/                 controller backends and startup
+  components/board_blinky/ CMakeLists.txt and src/root_thread.c
+```
+
+In `board.cmake` select the port and match the floating-point ABI. This
+prefix lets `dev.py` mount the sibling `common/` used by the Linum.
+
+<!-- example: witte_linum/board.cmake#cpu -->
+```cmake
+set(UL_BOARD_ARCH "arm")
+set(UL_BOARD_USES_COMMON 1)
+set(ULMK_BOARD_CPU "cortex-m7")
+
+# The H753 FPU is double precision (fpv5-d16), which is also what CubeIDE
+# emits — matching it keeps SDK consumers from having to retune the project.
+# ABI follows ULMK_CONFIG_FPU.
+include("${_ULMK_REPO_ROOT}/cmake/arm_fpu.cmake")
+ulmk_arm_float_flags(cortex-m7 fpv5-d16)
+```
+
+List sources in `ULMK_BOARD_SOURCES`, public include paths in
+`ULMK_BOARD_INCLUDES` and chip flags in `ULMK_BOARD_CFLAGS`. In `board_config.h`
+set one active CPU, MPU region count, clock frequencies, pins and IRQ slots.
+In `memory.ld` specify stack reservations, MPU and user area alignment and
+architecture features. This is the complete Linum input:
+
+<!-- example: witte_linum/memory.ld -->
+```ld
+/* witte_linum/memory.ld — STM32H753ZI Layer 3 chip input. */
+/* MEMORY is generated from dts/board.dts. */
+
+ULMK_KERNEL_STACK_SIZE = 0x1000;
+ULMK_ISR_STACK_SIZE    = 0x0800;
+ULMK_MPU_ALIGN         = 32;
+
+/* PMSAv7 power-of-two regions: see linker/kernel/user_ram_start.ld.in. */
+/* One eighth of flash: large userspace images can use the last seven subregions. */
+ULMK_USER_TEXT_ALIGN   = 0x40000;
+ULMK_USER_RAM_ALIGN    = 0x8000;
+
+HAVE_CSA        = 0;
+HAVE_SMALL_DATA = 0;
+HAVE_BMHD       = 0;
+```
+
+In `dts/board.dts`, name the physical banks after subtracting any bootloader
+reservations. This variant includes a base tree; a standalone tree can
+declare the banks directly. The first excerpt retains internal flash and
+assigns the first 384 KiB of AXI SRAM to `KERNEL_RAM`:
+
+<!-- example: witte_linum/dts/board.dts#kernel-banks -->
+```dts
+/include/ "zephyr.dts"
+
+/* The STM32 bindings already use CPU physical addresses. */
+&flash { ranges; };
+&flash0 { ulmk,name = "KERNEL_FLASH"; };
+
+/* Split AXI SRAM before giving the remaining block to userspace. */
+&sram0 {
+	ulmk,name = "KERNEL_RAM";
+	reg = <0x24000000 0x60000>;
+};
+```
+
+Inside the root `/ { ... };`, split off the last 256 bytes for boot markers
+before exporting `SHARED_RAM`. `PERIPH` is an aperture, not a grant:
+
+<!-- example: witte_linum/dts/board.dts#shared-reserved -->
+```dts
+	memory@24060000 {
+		device_type = "memory";
+		reg = <0x24060000 0x1ff00>;
+		ulmk,name = "SHARED_RAM";
+		ulmk,id = <0>;
+		ulmk,kind = "ram";
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+		marker@2407ff00 {
+			ulmk,name = "SDRAM_MARK";
+			reg = <0x2407ff00 0x100>;
+		};
+	};
+
+	aperture@40000000 {
+		ulmk,name = "PERIPH";
+		reg = <0x40000000 0x20000000>;
+	};
+```
+
+Give each exported resource a unique stable `ulmk,id` and `ulmk,kind`.
+Keep DMA1 and DMAMUX1 distinct even when adjacent. Mark optional resources
+with `ulmk,requires-probe;`. Describe services under `/ulmk-devices`; keep
+source paths in CMake and service selection in the application profile.
+For a TC275 variant also review `bmhd.ld.in` and the boot header addresses.
+
+With the copied sources in place, link **without programming**. Keep the same
+shell for later steps. Each clean build replaces this variant's previous ELF.
+
+```bash
+build_variant() {
+    python3 tools/dev.py build --board "$BOARD" --clean --no-components \
+        --component "$1"
+}
+build_variant hello_world
+OUT=../build/ulipe-arm-my_board
+```
+
+Compare `$OUT/generated/board.dtb`, `resources.ld`, `resources.c` and
+`ulmk/resources.h` under `generated/` with the manual: verify bank ends,
+resource IDs and each requested window. `generated/ulmk.ld` is the **output**;
+never supply it as `memory.ld` or version it. Check `$OUT/ulmk.map` and the
+ELF `ulmk` for entry point, load segments, vectors and stack bounds. For an
+overlap fix the input ranges, not the generated file.
 
 ## 2. Reach the root on one core
 
@@ -33,28 +153,99 @@ Keep interrupts off and limit `ulmk_board_init()` to prerequisites such
 as flash wait states, clocks and memory. It runs before `.data` copying
 and `.bss` clearing: no initialized globals, syscalls or server creation.
 For optional RAM, record the probe outside cleared memory and expose
-readiness through `ulmk_board_ready_resources()` as in the
-[Linum startup](../../../witte_linum/board_init.c). A failed probe must
-not give the root a usable descriptor.
+readiness through `ulmk_board_ready_resources()`. In `board_init.c` invalidate
+the previous boot's marker first. Set voltage and flash latency before raising
+the clock. For this crystal, PLL1P = 25 MHz / 5 × 192 / 2 = 480 MHz; AHB
+divides by two, APB by two again. Bound each readiness check and record the
+failed stage in reserved RAM. This excerpt stops on a fatal clock error:
 
-Provide the required board hooks as strong definitions. Gate optional
-ones by configuration. A silent [printk hook](../../../tc275_lite/board_printk_stub.c)
-is a deliberate console choice, not a reason to add a weak fallback.
-Implement board services and the console path needed by the first root.
-From `ulmk/`, replace `my_board` with the new directory name:
-
-```bash
-python3 tools/dev.py build --board ../ulmk_boards/my_board \
-    --clean --no-components --component hello_world
+<!-- example: witte_linum/board_init.c#boot-clock -->
+```c
+	fault = clock_init_480mhz();
+	if (fault != CLOCK_OK) {
+		mark[1] = fault;
+		__DSB();
+		for (;;) {
+			__WFI();
+		}
+	}
+	periph_clocks();
 ```
 
-Inspect the entry address, load segments and stack bounds. Write a
-board-specific programmer that verifies the image and resumes execution.
-Document how to recover the target **before** the first flash.
+Only after an SDRAM write/read probe succeeds set `mark[0]` to `SDRAM_MARK_OK`
+and attempt the pixel clock. This hook reports only successful probes:
+
+<!-- example: witte_linum/board_init.c#ready -->
+```c
+uint64_t ulmk_board_ready_resources(void)
+{
+	const volatile uint32_t *mark = (const volatile uint32_t *)ULMK_DT_SDRAM_MARK_BASE;
+	uint64_t ready;
+
+	if (*mark != SDRAM_MARK_OK) {
+		return 0u;
+	}
+	ready = ULMK_BOARD_RESOURCE(SDRAM);
+	if (LL_APB3_GRP1_IsEnabledClock(LL_APB3_GRP1_PERIPH_LTDC) &&
+	    LL_RCC_PLL3_IsReady()) {
+		ready |= ULMK_BOARD_RESOURCE(LTDC);
+	}
+	return ready;
+}
+```
+
+Provide strong definitions for required hooks and gate optional ones by
+configuration. Rebuild `hello_world`. **Before replacing firmware**, document
+recovery and prepare a programmer for the actual chip that verifies and
+resumes. Only on an authorized bench, break at `ulmk_root_thread` and inspect
+`info` with the debugger. A failed SDRAM probe must leave no usable SDRAM
+descriptor. If the root is never reached, inspect the reset vector and
+`mark[1]` before attempting console diagnostics.
+
+### From root to console
+
+Use the existing `hello_world` root, not `main()`. It calls
+`board_services_init(info)` without a device registry. Implement the console
+IPC path in `board_console.c` and start its server from the root. Here is
+the complete ordering in Linum's `board_services.c`:
+
+<!-- example: witte_linum/board_services.c#services -->
+```c
+int board_services_start(const ulmk_boot_info_t *info)
+{
+	int rc;
+
+	if (board_console_start(info) == ULMK_TID_INVALID) {
+		return ULMK_ENOMEM;
+	}
+	rc = board_timer_init();
+	if (rc != ULMK_OK) {
+		return rc;
+	}
+	if (pinmux_init(0u) == ULMK_TID_INVALID || gpio_init(0u) == ULMK_TID_INVALID) {
+		return ULMK_ENOMEM;
+	}
+	return board_leds_init();
+}
+
+void board_services_init(const ulmk_boot_info_t *info)
+{
+	if (board_services_start(info) != ULMK_OK) {
+		ulmk_thread_exit();
+	}
+}
+```
+
+Step through the return values before expecting `ulmk: hello from userspace`.
+The root exits on a partial failure, even if the console started. On Linum
+read RTT channel 0, not the early USART. TC275 uses ASCLIN0 and deliberately
+has a silent kernel `printk` hook. A kernel message cannot verify user IPC.
 
 ## 3. Prove time and interrupt delivery
 
-Make a periodic output change using a [timer service](../../../witte_linum/board_timer.c).
+In `board_timer.c`, have the root request `ulmk_tick_start()` once. This
+Arm port uses SysTick. For a board-owned tick implement `ulmk_board_tick_init`
+and `ulmk_board_tick_ack` when `ULMK_ARCH_HAVE_BOARD_TICK` is selected.
 On both kits, `board_timer_sleep_us()` rounds up to whole milliseconds
 (minimum one) and uses `ulmk_sleep_ms()`. For example, 200 µs requests 1 ms,
 not a 200 µs deadline. Tick granularity and scheduling also affect wakeup.
@@ -64,14 +255,36 @@ fails. Use `board_timer_map_clock()` in an authorized reader without an
 inherited map and `board_timer_sleep_us_checked()` to detect sleep errors.
 
 Arm the event and block on a notification, never poll a counter. For a chip
-with an interrupt matrix, route lines on bind through the board IRQ hooks.
+with an interrupt matrix, select `ULMK_CONFIG_BOARD_IRQ_CTRL` and route on
+bind through `ulmk_board_irq_connect`; undo it in `ulmk_board_irq_disconnect`.
 Keep tick, inter-core and peripheral interrupts at one priority level.
 Scheduling belongs at trap or interrupt exit.
 
 ## 4. Add one driver, then increase the load
 
-Register a single [root component](../../../witte_linum/components/board_qspi_jedec/CMakeLists.txt)
-under `components/`. Follow the [client/server contract](../developer-guide/index.md).
+Use a single root per image. This entire `components/board_blinky/CMakeLists.txt`
+selects just `base`; `ulmk_start_base` starts the board services for the
+device manager. Do not also call `board_services_init` on this path.
+
+<!-- example: witte_linum/components/board_blinky/CMakeLists.txt -->
+```cmake
+ulmk_component_register(
+    NAME         board_blinky
+    ENABLED      OFF
+    REQUIRES     ulmk_userspace_drivers
+    SOURCES
+        src/root_thread.c
+    ROOT_THREAD
+)
+set_property(GLOBAL PROPERTY ULMK_DEVICES_board_blinky base)
+```
+
+Run `build_variant board_blinky`. On an authorized bench, check for the
+banner **and** repeated green LD1 transitions (PG2, active low, 100 ms per
+change). A single transition cannot establish tick delivery. If it stops,
+check the tick source and the return of the checked sleep API.
+Then follow the [ADC integration](../developer-guide/index.md) and run
+`build_variant board_adc_scan` on a matching variant.
 Check the first response, the second response and the error case. Re-run
 the original console and timing demos after shared clock or pin changes.
 For a multicore target, bring up secondary stacks and a real inter-core
@@ -86,58 +299,19 @@ deadlines, completion and replies. Select a backend at build time by
 controller family. Put register order, events, recovery and barriers there,
 not IPC decoding. Do not include another driver's private headers.
 
-- [TC275](../../../tc275_lite/deps/README.md): prefer compatible iLLD functions,
-  then Std or inline helpers, then IFX register definitions. Check for `mfcr`
-  and EndInit dependencies before calling anything from userspace.
-- [Linum](../../../witte_linum/deps/README.md): prefer STM32Cube LL. Consider HAL
-  only if it does not take over SysTick, block internally or rely on unavailable
-  callbacks. There is no dedicated QSPI LL in this package; use CMSIS Device
-  fields when no suitable operation exists.
-- For manual access, record the operation, context, rejected API, reason,
-  alternative and test. Never depend on initialized globals in early boot.
-
-The portable contracts live in `../ulmk_userspace_drivers/classes/`.
-Compare `pwm/_hardware.h` with both backends. The
-[TC275 backend](../../../tc275_lite/drivers/pwm/src/hardware.c) uses a fixed
-clock, defaults to 1 kHz for zero frequency and clamps duty above 1000.
-The [Linum backend](../../../witte_linum/drivers/pwm/src/hardware.c) supports
-a prescaler and rejects those inputs. Test independent channels, rounding
-and 0/100% duty on each. For I2C see `i2c/_hardware.h`.
-Test each length limit, NACK,
-arbitration loss and recovery. A STOP
-followed by START is not a repeated START. Record hardware results separately:
-kit, build, wiring, marker and recovery procedure. A scanner with no slave
-cannot prove a successful transfer; GPIO needs a button press and external
-CAN needs another node. Linum HIL remains pending without the kit.
+For a different converter, replace the hardware operations behind
+`adc/_hardware.h`, update its DTS resource and bootstrap, and keep the
+`ADC` class and `/dev/adc0` if the contract still holds. Drop the DMA
+dependency for direct result IRQs. Do not force other controllers to use
+the ADC startup sequence. Test an unavailable resource before the first
+conversion and a timeout followed by a second read.
 
 ### Verify each port
 
-Links point to hardware operations. Each class client, codec and server
-lives in `ulmk_userspace_drivers/classes/`. Local `server.c` files configure
-and start instances. Check paths in the [TC275](../../../tc275_lite/dts/board.dts)
-and [Linum](../../../witte_linum/dts/board.dts) device trees.
-
-| Class or service | TC275 Lite | Witte Linum | Check |
-|---|---|---|---|
-| ADC | [adc](../../../tc275_lite/drivers/adc/src/hardware.c) | [adc](../../../witte_linum/drivers/adc/src/hardware.c) | `board_adc_pot`, `bindings-linum` |
-| CAN | [can](../../../tc275_lite/drivers/can/src/hardware.c) | [can](../../../witte_linum/drivers/can/src/hardware.c) | `tc275_transfers`, `linum_native` |
-| GPIO | [gpio](../../../tc275_lite/drivers/gpio/src/hardware.c) | [gpio](../../../witte_linum/drivers/gpio/src/hardware.c) | `bindings-tc`, `bindings-linum` |
-| I²C | [i2c](../../../tc275_lite/drivers/i2c/src/hardware.c) | [i2c](../../../witte_linum/drivers/i2c/src/hardware.c) | `ipc_codecs`, `portable` |
-| INPUT | [button](../../../tc275_lite/drivers/button/src/hardware.c) | [touch](../../../witte_linum/drivers/touch/src/hardware.c) | `gpio_led_notify`, `board_touch_xy` |
-| PWM | [pwm](../../../tc275_lite/drivers/pwm/src/hardware.c) | [pwm](../../../witte_linum/drivers/pwm/src/hardware.c) | `board_pwm_led`, `board_pwm_buzzer` |
-| SCREEN | — | [display](../../../witte_linum/drivers/display/src/hardware.c) | `display_hello`, `display_touch`, `lvgl_benchmark` |
-| SPI | — | — | `tests/conformance/spi` (2 CS) |
-| CUSTOM | — | [qspi](../../../witte_linum/drivers/qspi/src/hardware.c) | `board_qspi_jedec`, `linum_transfers` |
-| Pinmux | [pinmux](../../../tc275_lite/drivers/pinmux/src/hardware.c) | [pinmux](../../../witte_linum/drivers/pinmux/src/hardware.c) | `driver_unit`, `linum_native` |
-| DMA | — | [dma](../../../witte_linum/drivers/dma/src/hardware.c) | `linum_transfers` |
-| GPSR | [gpsr](../../../tc275_lite/drivers/gpsr/src/_hardware.h) | — | `drivers/gpsr/tests`, AMP |
-
-A dash means no physical driver of that kind. Both targets compile all nine
-classes. SPI uses a simulated controller with two devices; the QUADSPI
-flash is not a general SPI bus. Pinmux, DMA and GPSR use `services/`
-without public paths. On the host run `bash tests/run-docker.sh` for
-the containerized BSP suites. From `ulmk_userspace_drivers` inside the
-container run `make -C tests/profiles gen_config run examples` to check
-images and SDK consumers. These checks do not replace HIL.
+Use the [port matrix](../reference/index.md#verify-each-port) to select
+tests. Record build, mock and bench results separately: kit, image, wiring,
+marker and recovery procedure. An empty I²C scan cannot prove a transfer;
+test the input with a button press and external CAN with another node.
+TC275 results do not establish Linum behavior.
 
 Next: [Command and source reference](../reference/index.md).
